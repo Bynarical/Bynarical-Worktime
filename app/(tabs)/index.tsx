@@ -119,9 +119,10 @@ export default function Today() {
       .sort()
       .reverse();
   }, [s.records, s.user?.id, today, now]);
-  // 남은 시간·진행률은 '인정근로'(실근로 + 승인된 출장 인정분) 기준
-  const remaining = Math.max(0, comp.requiredMinutes - comp.recognizedMinutes);
-  const progress = comp.requiredMinutes > 0 ? comp.recognizedMinutes / comp.requiredMinutes : 0;
+  // 남은 시간·진행률은 '퇴근 가능 시각'까지(적용 출근 기준, 승인 출장 인정분 반영).
+  // 화면의 실근로(workedNow)는 실제 출근시각부터 세므로 일찍 온 만큼 더 크게 보인다.
+  const remaining = comp.untilLeaveMinutes;
+  const progress = comp.requiredMinutes > 0 ? (comp.requiredMinutes - remaining) / comp.requiredMinutes : 0;
 
   // 직전 측정 결과 — [승인요청 출근]·[출장으로 기록]을 누를 때 몇 초씩 다시 기다리지 않게 1분간 재사용
   const lastFix = useRef<{ at: number; fix: PreciseFix } | null>(null);
@@ -256,7 +257,7 @@ export default function Today() {
               color="#fff"
               center={
                 <View style={{ alignItems: 'center' }}>
-                  <Text style={{ color: t.onHeroDim, fontSize: 12, fontWeight: '600' }}>현재 근무</Text>
+                  <Text style={{ color: t.onHeroDim, fontSize: 12, fontWeight: '600' }}>실근로</Text>
                   <Text style={{ color: '#fff', fontSize: 30, fontWeight: '800', letterSpacing: -1 }}>{minutesToKor(workedNow)}</Text>
                   <Text style={{ color: t.onHeroDim, fontSize: 12 }}>퇴근가능 {minutesToHM(comp.expectedOutMin)}</Text>
                 </View>
@@ -394,7 +395,10 @@ export default function Today() {
             <StatTile label="퇴근 가능" value={minutesToHM(previewOutMin)} color={t.success} />
             <StatTile label="소정근로" value={minutesToKor(comp.requiredMinutes)} />
           </Row>
-          <Muted size={12}>출근 시각은 {policy.clockInStepMinutes}분 단위로 자동 적용됩니다 (예: 8:20 → 8:30). 실제 출근시각은 그대로 기록됩니다.</Muted>
+          <Muted size={12}>
+            출근 시각은 {policy.clockInStepMinutes}분 단위로 자동 적용되어 퇴근 가능 시각을 정합니다 (예: 8:20 → 8:30).
+            실근로 시간과 근태 점수는 30분 단위가 아니라 실제 출근시각부터 분 단위로 계산됩니다.
+          </Muted>
           <Muted size={12} style={{ color: t.primary }}>🔔 퇴근할 때 [퇴근하기] 버튼 꼭 눌러주세요.</Muted>
           {previewStartMin > hmToMinutes(policy.latestClockIn) + 0.01 && (
             <Muted size={12} style={{ color: t.danger }}>⚠️ 코어타임 시작({policy.latestClockIn}) 이후 출근은 지각으로 기록됩니다.</Muted>
@@ -428,6 +432,10 @@ export default function Today() {
             소정근로 {minutesToKor(comp.requiredMinutes)} · 휴게 {policy.breakStart}–{policy.breakEnd}는 근로시간에서 제외
             {comp.tripMinutes > 0 ? ` · 출장 인정 ${minutesToKor(comp.tripMinutes)} 포함` : ''}
             {remaining <= 0 ? ' · 지금 퇴근 가능 ✓' : ''}
+          </Muted>
+          <Muted size={12}>
+            ⏱️ 실근로 {minutesToKor(comp.workedMinutes)} — 실제 출근({rec?.checkIn ? timeHM(Date.parse(rec.checkIn)) : '-'})부터 분 단위로 계산되어
+            근태 점수에 그대로 반영됩니다. 퇴근 가능 시각은 적용 출근({minutesToHM(comp.effectiveStartMin)}) 기준입니다.
           </Muted>
           {minutesOfDay(now) >= hmToMinutes(policy.breakStart) && minutesOfDay(now) < hmToMinutes(policy.breakEnd) && (
             <Muted size={12}>🍽️ 현재 휴게시간입니다.</Muted>

@@ -113,18 +113,18 @@ export interface DayComputation {
   plannedEndMin: number;
   expectedInMin: number; // 연차 반영 기대 출근
   expectedOutMin: number; // 연차 반영 기대 퇴근
-  workedMinutes: number; // 휴게 제외 실근로(퇴근 전이면 현재까지)
+  // 실근로는 30분 단위 적용 출근이 아니라 실제 출근시각(분)부터 센다 — 근태 점수도 이 값으로 매긴다.
+  // 8:45 출근과 8:57 출근은 같은 9:00 적용이어도 같은 시각에 퇴근하면 실근로가 12분 차이 난다.
+  // 퇴근 가능 시각(expectedOutMin)만 적용 출근 기준이다.
+  workedMinutes: number; // 실제 출근(최소 출근시각 이전은 제외) ~ 퇴근(퇴근 전이면 현재), 휴게·외출 제외
   breakDeducted: number;
   requiredMinutes: number; // 휴가 차감 후 소정근로
   tripSegment: TripSegment | null; // 출장 구간(출장이 아니면 null)
   tripStatus: TripStatus | null; // 출장 승인 상태
   tripCoverMinutes: number; // 승인 출장이 덮는 소정근로(분) — 인정 한도
   tripMinutes: number; // 그중 실제로 부족분을 메운 인정 근로(분)
-  recognizedMinutes: number; // 실근로 + 출장 인정 = 소정 충족 판정 기준
-  // 근태 점수용 — 30분 단위 적용 출근이 아니라 실제 출근시각(분)부터 센다.
-  // 8:45 출근과 8:57 출근이 같은 9:00 적용이어도 점수에서는 12분 차이가 난다.
-  actualWorkedMinutes: number; // 실제 출근(최소 출근시각 이전은 제외) ~ 퇴근, 휴게·외출 제외
-  actualRecognizedMinutes: number; // 실제 실근로 + 승인 출장 인정분
+  recognizedMinutes: number; // 실근로 + 출장 인정 = 소정 충족 판정·근태 점수 기준
+  untilLeaveMinutes: number; // 퇴근 가능 시각까지 남은 근로(분) — 적용 출근 기준, 진행 중 화면의 남은 시간·진행률용
   actualLateMinutes: number; // 출근 허용시각을 실제로 넘긴 분(30분 올림 없음)
   leaveMinutes: number; // 그날 휴가 합계(연차+유급+무급)
   annualMinutes: number; // 연차
@@ -225,18 +225,20 @@ export function computeDay(
       ? intervalsLength(subtract({ s: startMin, e: effOutMin }, [{ s: bS, e: bE }, ...customLeaveIv]))
       : 0;
 
+  // 실근로는 실제 출근시각부터(최소 출근시각 이전은 제외).
+  const workStartMin =
+    checkInMin != null ? Math.max(checkInMin, policy.earliestClockIn ? hmToMinutes(policy.earliestClockIn) : 0) : null;
   let breakDeducted = 0;
-  if (effOutMin != null && effOutMin > effectiveStartMin) {
-    breakDeducted = overlap({ s: effectiveStartMin, e: effOutMin }, { s: bS, e: bE });
+  if (workStartMin != null && effOutMin != null && effOutMin > workStartMin) {
+    breakDeducted = overlap({ s: workStartMin, e: effOutMin }, { s: bS, e: bE });
   }
-  const workedMinutes = workedFrom(effectiveStartMin);
-  const actualWorkedMinutes =
-    checkInMin != null ? workedFrom(Math.max(checkInMin, policy.earliestClockIn ? hmToMinutes(policy.earliestClockIn) : 0)) : 0;
+  const workedMinutes = workStartMin != null ? workedFrom(workStartMin) : 0;
 
   // 승인 출장 인정분 — 부족한 만큼만 메운다(실근로와 합쳐 소정근로를 넘지 않음).
   const tripMinutes = Math.min(tripCover, Math.max(0, requiredMinutes - workedMinutes));
   const recognizedMinutes = workedMinutes + tripMinutes;
-  const actualRecognizedMinutes = actualWorkedMinutes + Math.min(tripCover, Math.max(0, requiredMinutes - actualWorkedMinutes));
+  // 퇴근 가능 시각까지 남은 근로 — 퇴근 가능 시각과 같은 적용 출근 기준으로 센다.
+  const untilLeaveMinutes = Math.max(0, requiredMinutes - tripCover - (checkInMin != null ? workedFrom(effectiveStartMin) : 0));
 
   // 코어타임 유효 구간 = 코어창 - 연차 off - 승인 출장 구간
   const effectiveCore = subtract(
@@ -326,8 +328,7 @@ export function computeDay(
     tripCoverMinutes: tripCover,
     tripMinutes,
     recognizedMinutes,
-    actualWorkedMinutes,
-    actualRecognizedMinutes,
+    untilLeaveMinutes,
     actualLateMinutes,
     leaveMinutes,
     annualMinutes: byCategory.ANNUAL,

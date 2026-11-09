@@ -9,7 +9,7 @@ import { StoreProvider, useStore } from '@/lib/store';
 import { useTheme } from '@/lib/theme';
 import { PasswordChangePrompt } from '@/components/PasswordChangePrompt';
 import { NoticeBanner } from '@/components/NoticeBanner';
-import { AssurancePopup } from '@/components/AssurancePopup';
+import { NoticePopup } from '@/components/NoticePopup';
 import { PreviewBanner } from '@/components/PreviewBanner';
 
 function Gate() {
@@ -53,7 +53,7 @@ function Gate() {
       </View>
       <PasswordChangePrompt />
       <NoticeBanner />
-      <AssurancePopup />
+      <NoticePopup />
     </>
   );
 }

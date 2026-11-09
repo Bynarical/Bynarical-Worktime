@@ -36,7 +36,7 @@ export const STORAGE_KEYS = {
   SUBWAY_FAV: 'att_subway_fav', // 자주 타는 역 즐겨찾기 (SubwayStation[])
   BUS_STOPS: 'att_bus_stops', // 좌표별 근처 정류소 캐시 접두사: `${BUS_STOPS}_${lat3}_${lng3}`
   BUS_FAV: 'att_bus_fav', // 자주 타는 버스 정류소 즐겨찾기 (BusStop[])
-  ASSURANCE_SEEN: 'att_assurance_seen', // 직원 안심 팝업 공지 확인 여부(공지 id 저장, 기기별 1회)
+  NOTICE_POPUP_SEEN: 'att_assurance_seen', // 직원 1회 팝업 공지 확인 여부(공지 id 저장, 기기별 1회). 키 값은 첫 공지(안심) 때 그대로
   UNSYNCED_RECORDS: 'att_unsynced_records', // 서버 저장 실패한 근태 기록(오프라인/네트워크 오류) 재전송 대기열
   SIGN_REMIND_SEEN: 'att_sign_remind_seen', // 주간 서명 리마인드 팝업을 띄운 주(월요일 키) — 주 1회만 노출
 } as const;
@@ -57,11 +57,12 @@ export const MEAL_DAILY_LIMIT = 20000;
 // 근태 안내사항 배너 노출 종료일(YYYY-MM-DD). 이 날짜까지 모든 사용자에게 안내 배너 표시.
 export const NOTICE_UNTIL = '2026-07-24';
 
-// 직원 "안심" 팝업 공지 — 주간 확인·서명 시 기록이 잠겨 관리자도 못 바꾼다는 안내.
+// 직원 1회 팝업 공지(components/NoticePopup) — 지금: 실근로·근태 점수는 실제 출근시각부터 센다는 안내.
+// (이전 공지 'signlock-2026-08' = 주간 서명 시 기록 잠김 안내, 2026-08-31 종료)
 // 직원(비관리자)에게 기기별 1회 노출하고, 아래 종료일까지만 신규 노출한다.
 // 새 공지를 다시 띄우려면 ID를 바꾸면 된다(과거 확인 여부와 무관하게 재노출).
-export const ASSURANCE_NOTICE_ID = 'signlock-2026-08';
-export const ASSURANCE_NOTICE_UNTIL = '2026-08-31';
+export const NOTICE_POPUP_ID = 'actual-worktime-2026-11';
+export const NOTICE_POPUP_UNTIL = '2026-12-31';
 
 // 위치정보 수집·이용 동의
 export const CONSENT_VERSION = 'v1';

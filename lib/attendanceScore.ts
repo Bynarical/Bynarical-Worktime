@@ -186,7 +186,7 @@ export function computeAttendanceScore(
       // 조기퇴근은 그만큼 근로부족으로 잡히므로 따로 감점하지 않는다.
       // 실제 출퇴근 시각으로 센 근로 + 승인 출장 인정분을 그날 소정근로와 비교한다.
       if (closed && comp.hasCheckOut) {
-        const diff = comp.actualRecognizedMinutes - comp.requiredMinutes;
+        const diff = comp.recognizedMinutes - comp.requiredMinutes;
         if (diff < -0.01) {
           shortfallDays += 1;
           dayShortMin = -diff;

@@ -52,8 +52,8 @@ export function HelpManual({ onClose }: { onClose: () => void }) {
                 <Step><Text style={{ fontWeight: '700' }}>코어타임 준수·시간 내 성실 근무</Text>만 해주셔도 불이익이 없고, 더 열심히 근무한 분은 점수로 <Text style={{ fontWeight: '700' }}>더 챙겨드립니다</Text>.</Step>
                 <Step>지각·근로부족·조기퇴근·무단이탈 등은 관리자가 기록·관리하며 근태점수에 반영됩니다.</Step>
                 <Step>
-                  출퇴근 시각은 30분 단위로 적용되지만, 근태점수는 <Text style={{ fontWeight: '700' }}>실제 출퇴근 시각(분 단위)</Text>으로
-                  계산합니다. 일찍 와서 더 일한 시간도 점수에 반영됩니다.
+                  출근 시각은 30분 단위로 적용되어 퇴근 가능 시각을 정하지만, <Text style={{ fontWeight: '700' }}>실근로 시간과 근태점수는
+                  실제 출퇴근 시각(분 단위)</Text>으로 계산합니다. 일찍 와서 더 일한 시간도 실근로·점수에 반영됩니다.
                 </Step>
               </Section>
             </Card>
@@ -63,7 +63,7 @@ export function HelpManual({ onClose }: { onClose: () => void }) {
                 <Step><Text style={{ fontWeight: '700' }}>코어타임 {wp.coreStart}–{wp.coreEnd}</Text>은 반드시 근무해야 합니다.</Step>
                 <Step>출근은 <Text style={{ fontWeight: '700' }}>{wp.earliestClockIn}~{wp.latestClockIn}</Text> 사이, {wp.clockInStepMinutes}분 단위로 선택합니다. {wp.latestClockIn}을 넘겨 출근하면 <Text style={{ fontWeight: '700' }}>지각</Text>입니다.</Step>
                 <Step>하루 소정근로는 <Text style={{ fontWeight: '700' }}>{wp.dailyWorkMinutes / 60}시간</Text>, 휴게 <Text style={{ fontWeight: '700' }}>{wp.breakStart}–{wp.breakEnd}</Text>(1시간)는 근로시간에서 제외됩니다.</Step>
-                <Step>예상 퇴근 = 출근 + 소정근로 + 휴게. 그전에 퇴근하면 <Text style={{ fontWeight: '700' }}>조기퇴근/근로부족</Text>으로 기록됩니다.</Step>
+                <Step>퇴근 가능 = 적용 출근 + 소정근로 + 휴게. 그전에 퇴근하면 <Text style={{ fontWeight: '700' }}>조기퇴근</Text>, 실제 출근부터 센 실근로가 소정근로에 못 미치면 <Text style={{ fontWeight: '700' }}>근로부족</Text>으로 기록됩니다.</Step>
                 <Step>휴식은 점심 휴게시간을 최대한 활용해 주세요.</Step>
               </Section>
             </Card>
@@ -77,7 +77,7 @@ export function HelpManual({ onClose }: { onClose: () => void }) {
                   {'\n'}· 안드로이드: 설정 › 애플리케이션 › Chrome(또는 이 앱) › 권한 › 위치 › '정확한 위치 사용' 켜기
                 </Step>
                 <Step>코어타임 <Text style={{ fontWeight: '700' }}>{wp.coreStart}–{wp.coreEnd}</Text>는 반드시 근무, 휴게 <Text style={{ fontWeight: '700' }}>{wp.breakStart}–{wp.breakEnd}</Text>는 근로시간에서 자동 제외됩니다.</Step>
-                <Step>출근하면 <Text style={{ fontWeight: '700' }}>예상 퇴근 시각</Text>과 남은 시간이 표시됩니다. 소정근로({wp.dailyWorkMinutes / 60}시간)를 채우면 퇴근 가능.</Step>
+                <Step>출근하면 <Text style={{ fontWeight: '700' }}>퇴근 가능 시각</Text>(적용 출근 기준)과 남은 시간, 실제 출근부터 센 <Text style={{ fontWeight: '700' }}>실근로</Text>가 표시됩니다.</Step>
                 <Step>퇴근할 때 <Text style={{ fontWeight: '700' }}>퇴근</Text> 버튼을 꼭 눌러주세요. (안 누르면 '퇴근 미기록')</Step>
                 <Step>외근·현장 근무는 <Text style={{ fontWeight: '700' }}>출장 모드</Text>로 출근하면 위치 검증을 생략합니다.</Step>
                 <Step>
