@@ -5,21 +5,31 @@ import { useStore } from '@/lib/store';
 import { useTheme } from '@/lib/theme';
 import { confirmationCovering } from '@/lib/confirmation';
 import { computeDay, TRIP_SEGMENT_LABELS, TRIP_STATUS_LABELS } from '@/lib/attendance';
-import { dateKey, timeHM, hmToMinutes, minutesToHM, ceilToStep } from '@/lib/time';
+import { dateKey, timeHMS, hmToMinutes, minutesToHM, ceilToStep } from '@/lib/time';
 import { LEAVE_CATEGORY_ICONS, LEAVE_CATEGORY_NOTES, leaveCategoryLabel, leaveHoursText } from '@/lib/leave';
 import { leaveStyle } from '@/lib/palette';
 import { AttendanceType, LeaveCategory, LeaveSegment, TripSegment, TripStatus } from '@/lib/types';
 
-// 'HH:MM' → 해당 날짜(KST)의 ISO 문자열. 빈값=null(지움), 형식오류=undefined.
-function hmToIso(date: string, hm: string): string | null | undefined {
-  const s = hm.trim();
-  if (!s) return null;
-  const m = s.match(/^(\d{1,2}):(\d{2})$/);
-  if (!m) return undefined;
+// 'HH:MM' 또는 'HH:MM:SS' → 자정 기준 분(초는 소수). 형식 오류면 null.
+// 출퇴근 시각은 초까지 다룬다 — 30분 단위 적용이 00초/01초로 갈리기 때문(09:00:00 → 09:00, 09:00:01 → 09:30).
+function parseHMS(v: string): number | null {
+  const m = v.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
   const hh = parseInt(m[1], 10);
   const mm = parseInt(m[2], 10);
-  if (hh > 23 || mm > 59) return undefined;
-  return new Date(`${date}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00+09:00`).toISOString();
+  const ss = m[3] ? parseInt(m[3], 10) : 0;
+  if (hh > 23 || mm > 59 || ss > 59) return null;
+  return hh * 60 + mm + ss / 60;
+}
+
+// 'HH:MM[:SS]' → 해당 날짜(KST)의 ISO 문자열. 빈값=null(지움), 형식오류=undefined.
+function hmToIso(date: string, hm: string): string | null | undefined {
+  if (!hm.trim()) return null;
+  const min = parseHMS(hm);
+  if (min == null) return undefined;
+  const sec = Math.round(min * 60);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return new Date(`${date}T${p2(Math.floor(sec / 3600))}:${p2(Math.floor(sec / 60) % 60)}:${p2(sec % 60)}+09:00`).toISOString();
 }
 
 // 'HH:MM' → 자정 기준 분. 형식 오류면 null.
@@ -71,8 +81,11 @@ export function AdminDayEditor({
   const locked = !!lockConf;
   const reviewed = s.anomalyReviews.find((r) => r.userId === userId && r.date === date);
 
-  const [cin, setCin] = useState(rec?.checkIn ? timeHM(Date.parse(rec.checkIn)) : '');
-  const [cout, setCout] = useState(rec?.checkOut ? timeHM(Date.parse(rec.checkOut)) : '');
+  // 처음 채운 값(초까지). 손대지 않은 칸은 저장할 때 원래 기록을 그대로 둔다(초·밀리초·적용 출근 보존).
+  const initCin = rec?.checkIn ? timeHMS(Date.parse(rec.checkIn)) : '';
+  const initCout = rec?.checkOut ? timeHMS(Date.parse(rec.checkOut)) : '';
+  const [cin, setCin] = useState(initCin);
+  const [cout, setCout] = useState(initCout);
   const [type, setType] = useState<AttendanceType>(rec?.type ?? 'WORK');
   // 출장: 구간(종일/오전/오후) + 인정 여부(승인대기/인정/불인정) + 사유
   const [tripSeg, setTripSeg] = useState<TripSegment>(rec?.tripSegment ?? 'FULL');
@@ -92,10 +105,12 @@ export function AdminDayEditor({
 
   async function save() {
     setMsg('');
-    const inIso = hmToIso(date, cin);
-    const outIso = hmToIso(date, cout);
+    const cinSame = !!rec?.checkIn && cin.trim() === initCin;
+    const coutSame = !!rec?.checkOut && cout.trim() === initCout;
+    const inIso = cinSame ? rec?.checkIn : hmToIso(date, cin);
+    const outIso = coutSame ? rec?.checkOut : hmToIso(date, cout);
     if (inIso === undefined || outIso === undefined) {
-      setMsg('시각 형식은 HH:MM 입니다 (예: 09:00).');
+      setMsg('시각 형식은 HH:MM 또는 HH:MM:SS 입니다 (예: 09:00 · 09:00:01).');
       return;
     }
     if (inIso && outIso && Date.parse(outIso) <= Date.parse(inIso)) {
@@ -103,7 +118,10 @@ export function AdminDayEditor({
       return;
     }
     setBusy(true);
-    const plannedStart = cin.trim() ? minutesToHM(ceilToStep(hmToMinutes(cin.trim()), step)) : undefined;
+    // 적용 출근 = 출근을 step 단위로 올림(초 포함). 출근 칸을 그대로 두면 기존 적용 출근을 유지한다.
+    const cinMin = parseHMS(cin);
+    const plannedStart =
+      cinSame && rec?.plannedStart ? rec.plannedStart : cinMin != null ? minutesToHM(ceilToStep(cinMin, step)) : undefined;
     await s.adminSaveRecord(userId, date, {
       checkIn: inIso,
       checkOut: outIso,
@@ -210,7 +228,7 @@ export function AdminDayEditor({
                   <Text style={{ fontSize: 20, color: t.textDim }}>✕</Text>
                 </Pressable>
               </Row>
-              <Muted size={12}>관리자가 직원 대신 근태를 수정/추가합니다. 시각은 24시간 HH:MM.</Muted>
+              <Muted size={12}>관리자가 직원 대신 근태를 수정/추가합니다. 시각은 24시간 HH:MM 또는 HH:MM:SS(초 생략 시 00초).</Muted>
 
               {locked ? (
                 <View style={{ backgroundColor: t.dangerSoft, borderRadius: 10, padding: 10, marginTop: 8, gap: 2 }}>
@@ -273,10 +291,10 @@ export function AdminDayEditor({
               )}
               <Row>
                 <View style={{ flex: 1 }}>
-                  <Field label="출근 (HH:MM)" value={cin} onChangeText={setCin} placeholder="09:00" autoCapitalize="none" keyboardType="numbers-and-punctuation" />
+                  <Field label="출근 (HH:MM:SS)" value={cin} onChangeText={setCin} placeholder="09:00:00" autoCapitalize="none" keyboardType="numbers-and-punctuation" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Field label="퇴근 (HH:MM)" value={cout} onChangeText={setCout} placeholder="18:00" autoCapitalize="none" keyboardType="numbers-and-punctuation" />
+                  <Field label="퇴근 (HH:MM:SS)" value={cout} onChangeText={setCout} placeholder="18:00:00" autoCapitalize="none" keyboardType="numbers-and-punctuation" />
                 </View>
               </Row>
               <Muted size={11}>시각을 비워두면 해당 값을 지웁니다.</Muted>

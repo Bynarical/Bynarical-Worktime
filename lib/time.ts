@@ -28,7 +28,13 @@ export function timeHM(ms: number = nowMs(), offsetMin: number = KST_OFFSET_MIN)
   return `${h}:${mi}`;
 }
 
-// KST 기준 자정 이후 경과 분
+// KST 기준 "HH:MM:SS" — 출퇴근 기록은 초까지 보여준다(30분 단위 적용이 초 단위로 갈리므로).
+export function timeHMS(ms: number = nowMs(), offsetMin: number = KST_OFFSET_MIN): string {
+  const d = shifted(ms, offsetMin);
+  return `${timeHM(ms, offsetMin)}:${String(d.getUTCSeconds()).padStart(2, '0')}`;
+}
+
+// KST 기준 자정 이후 경과 분(초는 소수로 포함, 밀리초는 버림)
 export function minutesOfDay(ms: number, offsetMin: number = KST_OFFSET_MIN): number {
   const d = shifted(ms, offsetMin);
   return d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60;
@@ -46,6 +52,14 @@ export function minutesToHM(min: number): string {
   const h = Math.floor(m / 60);
   const mm = m % 60;
   return `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+// 분(초는 소수) -> "HH:MM:SS". minutesOfDay() 값을 초까지 그대로 보여줄 때.
+export function minutesToHMS(min: number): string {
+  const s = ((Math.round(min * 60) % 86400) + 86400) % 86400;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
 // 분 -> "N시간 M분"
@@ -135,9 +149,13 @@ export function isOnStep(hm: string, stepMin: number): boolean {
   return hmToMinutes(hm) % stepMin === 0;
 }
 
-// 분을 step 단위로 올림 (예: 8:20 → step30 → 8:30)
+// 분을 step 단위로 올림 (예: 8:20 → step30 → 8:30). 초 단위로 판정한다:
+// 정각·30분은 00초까지만 그 시각이다 — 09:00:00 → 09:00, 09:00:01 → 09:30 (밀리초는 minutesOfDay에서 이미 버림).
+// 정수 초로 바꿔 올림하므로 부동소수 오차로 09:00:00이 09:30으로 넘어가는 일이 없다.
 export function ceilToStep(minutes: number, stepMin: number): number {
-  return Math.ceil(minutes / stepMin) * stepMin;
+  const sec = Math.round(minutes * 60);
+  const stepSec = stepMin * 60;
+  return (Math.ceil(sec / stepSec) * stepSec) / 60;
 }
 
 // 특정 시각(ms)의 시:분을 step 단위로 올림한 "HH:MM"

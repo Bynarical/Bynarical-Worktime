@@ -18,7 +18,7 @@ import { useTheme } from '@/lib/theme';
 import { computeDay, summarize, DayComputation, tripOf, tripCoversWholeDay, TRIP_SEGMENT_LABELS, TRIP_STATUS_LABELS } from '@/lib/attendance';
 import { SEGMENT_LABELS, LEAVE_CATEGORY_ICONS, leaveCategoryLabel, leaveHoursText } from '@/lib/leave';
 import { labelColor, leaveStyle } from '@/lib/palette';
-import { dateKey, minutesToKor, minutesToHM, timeHM } from '@/lib/time';
+import { dateKey, minutesToKor, minutesToHM, timeHMS } from '@/lib/time';
 import { shortHash } from '@/lib/hash';
 import { confirmationCovering, verifyConfirmation } from '@/lib/confirmation';
 import { toCsv, exportCsv } from '@/lib/csv';
@@ -30,6 +30,7 @@ import { AdminDayEditor } from '@/components/AdminDayEditor';
 import { AdminPeriodEditor } from '@/components/AdminPeriodEditor';
 import { computeAttendanceScore } from '@/lib/attendanceScore';
 import { AttendanceScoreCard } from '@/components/AttendanceScoreCard';
+import { ReportDecision } from '@/components/AdminReports';
 
 // 승인 판단용 출근 위치 — 근무지까지 거리와 위치 오차(오차가 크면 정말 밖이었는지 알 수 없음)
 function inLocationLine(p: GeoPoint, workplaces: Workplace[]): string {
@@ -50,6 +51,10 @@ export default function Approvals() {
   const pending = useMemo(
     () => s.leaves.filter((l) => l.status === 'REQUESTED' && !(l.segment === 'CUSTOM' && !l.endTime)),
     [s.leaves]
+  );
+  const pendingReports = useMemo(
+    () => s.reports.filter((r) => r.status === 'REQUESTED').sort((a, b) => ((a.createdAt || '') < (b.createdAt || '') ? -1 : 1)),
+    [s.reports]
   );
   const pendingRecs = useMemo(
     () => s.records.filter((r) => r.pending).sort((a, b) => (a.date < b.date ? 1 : -1)),
@@ -140,8 +145,8 @@ export default function Approvals() {
       r.comp.tripStatus ? TRIP_STATUS_LABELS[r.comp.tripStatus] : '',
       Math.round(r.comp.tripMinutes),
       r.rec?.plannedStart || '',
-      r.rec?.checkIn ? timeHM(Date.parse(r.rec.checkIn)) : '',
-      r.rec?.checkOut ? timeHM(Date.parse(r.rec.checkOut)) : '',
+      r.rec?.checkIn ? timeHMS(Date.parse(r.rec.checkIn)) : '',
+      r.rec?.checkOut ? timeHMS(Date.parse(r.rec.checkOut)) : '',
       Math.round(r.comp.workedMinutes),
       Math.round(r.comp.recognizedMinutes),
       Math.round(r.comp.requiredMinutes),
@@ -168,6 +173,19 @@ export default function Approvals() {
         </Row>
       </Hero>
 
+      {/* 📮 출퇴근 보고 — GPS·서버 오류 등으로 출퇴근이 안 찍혔다는 근로자 보고(팝업에서 [나중에] 한 것 포함) */}
+      {pendingReports.length > 0 && (
+        <>
+          <Text style={{ fontWeight: '700', color: t.textDim }}>📮 출퇴근 보고 ({pendingReports.length})</Text>
+          {pendingReports.map((r) => (
+            <Card key={r.id} style={{ borderColor: t.warning, borderWidth: 1.5 }}>
+              <ReportDecision r={r} />
+            </Card>
+          ))}
+          <Divider />
+        </>
+      )}
+
       {/* 근무지 밖 출근 승인 대기 */}
       {pendingRecs.length > 0 && (
         <>
@@ -179,7 +197,7 @@ export default function Approvals() {
                   <Body style={{ fontWeight: '700' }}>{s.profilesById[r.userId]?.name || r.userName} · {r.date}</Body>
                   <Badge text="근무지 밖" color={t.warning} />
                 </Row>
-                <Muted size={12}>{r.checkIn ? timeHM(Date.parse(r.checkIn)) : '--:--'}{r.checkOut ? ` → ${timeHM(Date.parse(r.checkOut))}` : ''}</Muted>
+                <Muted size={12}>{r.checkIn ? timeHMS(Date.parse(r.checkIn)) : '--:--'}{r.checkOut ? ` → ${timeHMS(Date.parse(r.checkOut))}` : ''}</Muted>
               </Row>
               <Muted size={11}>{r.inLocation ? inLocationLine(r.inLocation, s.settings.workplaces) : '출근 위치 없음'}</Muted>
               <Row>
@@ -217,8 +235,8 @@ export default function Approvals() {
                     <Badge text={`✈️ ${TRIP_SEGMENT_LABELS[seg]}`} color={t.trip} soft={t.tripSoft} />
                   </Row>
                   <Muted size={12}>
-                    {r.checkIn ? timeHM(Date.parse(r.checkIn)) : '--:--'}
-                    {r.checkOut ? ` → ${timeHM(Date.parse(r.checkOut))}` : ' → --:--'}
+                    {r.checkIn ? timeHMS(Date.parse(r.checkIn)) : '--:--'}
+                    {r.checkOut ? ` → ${timeHMS(Date.parse(r.checkOut))}` : ' → --:--'}
                   </Muted>
                 </Row>
                 <Muted size={12}>
@@ -443,7 +461,7 @@ function DayCard({
             soft={leaveStyle(t, comp.leaveCategory).soft}
           />
         ) : (
-          <Muted>{rec?.checkIn ? timeHM(Date.parse(rec.checkIn)) : '--:--'} → {rec?.checkOut ? timeHM(Date.parse(rec.checkOut)) : '--:--'}</Muted>
+          <Muted>{rec?.checkIn ? timeHMS(Date.parse(rec.checkIn)) : '--:--'} → {rec?.checkOut ? timeHMS(Date.parse(rec.checkOut)) : '--:--'}</Muted>
         )}
       </Row>
       {!comp.isFullLeave && (

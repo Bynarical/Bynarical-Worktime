@@ -324,12 +324,14 @@ export function KV({ k, v, vColor }: { k: string; v: React.ReactNode; vColor?: s
 export function StatTile({
   label,
   value,
+  valueSuffix,
   sub,
   color,
   onHero,
 }: {
   label: string;
   value: string;
+  valueSuffix?: string; // 값 뒤에 작게 붙는 부분(예: 출근 09:00 + ':05' 초) — 좁은 칸에서도 한 줄에 들어가게
   sub?: string;
   color?: string;
   onHero?: boolean;
@@ -342,7 +344,13 @@ export function StatTile({
   return (
     <View style={{ flex: 1, minWidth: 92, backgroundColor: bg, borderRadius: RADIUS.md, padding: 13, gap: 3 }}>
       <Text style={{ color: labelC, fontSize: 11.5, fontWeight: '600' }}>{label}</Text>
-      <Text style={{ color: valueC, fontSize: 19, fontWeight: '800', letterSpacing: -0.4 }}>{value}</Text>
+      <Text
+        numberOfLines={1}
+        style={{ color: valueC, fontSize: valueSuffix ? 17 : 19, fontWeight: '800', letterSpacing: valueSuffix ? -0.7 : -0.4 }}
+      >
+        {value}
+        {valueSuffix ? <Text style={{ fontSize: 12.5, fontWeight: '700', letterSpacing: -0.3 }}>{valueSuffix}</Text> : null}
+      </Text>
       {sub ? <Text style={{ color: subC, fontSize: 11 }}>{sub}</Text> : null}
     </View>
   );

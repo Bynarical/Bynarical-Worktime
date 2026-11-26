@@ -37,6 +37,8 @@ export const STORAGE_KEYS = {
   BUS_STOPS: 'att_bus_stops', // 좌표별 근처 정류소 캐시 접두사: `${BUS_STOPS}_${lat3}_${lng3}`
   BUS_FAV: 'att_bus_fav', // 자주 타는 버스 정류소 즐겨찾기 (BusStop[])
   NOTICE_POPUP_SEEN: 'att_assurance_seen', // 직원 1회 팝업 공지 확인 여부(공지 id 저장, 기기별 1회). 키 값은 첫 공지(안심) 때 그대로
+  ATTEMPT_LOG: 'att_attempt_log', // 출퇴근 시도 기록(기기에만, 사용자별 항목) — 실패 보고의 근거
+  REPORTS: 'att_reports', // 출퇴근 실패 보고(서버) 캐시
   UNSYNCED_RECORDS: 'att_unsynced_records', // 서버 저장 실패한 근태 기록(오프라인/네트워크 오류) 재전송 대기열
   SIGN_REMIND_SEEN: 'att_sign_remind_seen', // 주간 서명 리마인드 팝업을 띄운 주(월요일 키) — 주 1회만 노출
 } as const;

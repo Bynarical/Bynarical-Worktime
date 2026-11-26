@@ -10,6 +10,7 @@ import { useTheme } from '@/lib/theme';
 import { PasswordChangePrompt } from '@/components/PasswordChangePrompt';
 import { NoticeBanner } from '@/components/NoticeBanner';
 import { NoticePopup } from '@/components/NoticePopup';
+import { AdminReportPopup } from '@/components/AdminReports';
 import { PreviewBanner } from '@/components/PreviewBanner';
 
 function Gate() {
@@ -54,6 +55,7 @@ function Gate() {
       <PasswordChangePrompt />
       <NoticeBanner />
       <NoticePopup />
+      <AdminReportPopup />
     </>
   );
 }

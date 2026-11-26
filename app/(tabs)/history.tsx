@@ -22,7 +22,7 @@ import {
   dateKey,
   minutesToKor,
   minutesToHM,
-  timeHM,
+  timeHMS,
   weekStartKey,
 } from '@/lib/time';
 import { shortHash } from '@/lib/hash';
@@ -151,8 +151,8 @@ export default function History() {
       r.comp.tripStatus ? TRIP_STATUS_LABELS[r.comp.tripStatus] : '',
       Math.round(r.comp.tripMinutes),
       r.rec?.plannedStart || '',
-      r.rec?.checkIn ? timeHM(Date.parse(r.rec.checkIn)) : '',
-      r.rec?.checkOut ? timeHM(Date.parse(r.rec.checkOut)) : '',
+      r.rec?.checkIn ? timeHMS(Date.parse(r.rec.checkIn)) : '',
+      r.rec?.checkOut ? timeHMS(Date.parse(r.rec.checkOut)) : '',
       Math.round(r.comp.workedMinutes),
       Math.round(r.comp.recognizedMinutes),
       Math.round(r.comp.requiredMinutes),
@@ -376,7 +376,7 @@ function DayCard({ date, rec, comp }: { date: string; rec?: AttendanceRecord; co
             soft={leaveStyle(t, comp.leaveCategory).soft}
           />
         ) : (
-          <Muted>{rec?.checkIn ? timeHM(Date.parse(rec.checkIn)) : '--:--'} → {rec?.checkOut ? timeHM(Date.parse(rec.checkOut)) : '--:--'}</Muted>
+          <Muted>{rec?.checkIn ? timeHMS(Date.parse(rec.checkIn)) : '--:--'} → {rec?.checkOut ? timeHMS(Date.parse(rec.checkOut)) : '--:--'}</Muted>
         )}
       </Row>
       {!comp.isFullLeave && (

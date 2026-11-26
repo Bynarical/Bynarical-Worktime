@@ -4,7 +4,7 @@ import { Card, Muted, Body, Badge, Row, Divider, Button, Marker } from '@/compon
 import { MealLine } from '@/components/MealLine';
 import { useTheme } from '@/lib/theme';
 import { computeDay, DayComputation, isNormalWorkday, tripCoversWholeDay, TRIP_SEGMENT_LABELS, TRIP_STATUS_LABELS } from '@/lib/attendance';
-import { dateKey, minutesOfDay, minutesToKor, minutesToHM, timeHM } from '@/lib/time';
+import { dateKey, minutesOfDay, minutesToKor, minutesToHM, timeHMS } from '@/lib/time';
 import { shortHash } from '@/lib/hash';
 import { leaveCategoryLabel } from '@/lib/leave';
 import { labelColor, leaveStyle, tone } from '@/lib/palette';
@@ -316,7 +316,7 @@ function DayDetail({
             soft={leaveStyle(t, comp.leaveCategory).soft}
           />
         ) : rec ? (
-          <Muted>{rec.checkIn ? timeHM(Date.parse(rec.checkIn)) : '--:--'} → {rec.checkOut ? timeHM(Date.parse(rec.checkOut)) : '--:--'}</Muted>
+          <Muted>{rec.checkIn ? timeHMS(Date.parse(rec.checkIn)) : '--:--'} → {rec.checkOut ? timeHMS(Date.parse(rec.checkOut)) : '--:--'}</Muted>
         ) : (
           <Muted>{cell.holidayName ? '휴일' : '기록 없음'}</Muted>
         )}

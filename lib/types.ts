@@ -197,6 +197,51 @@ export interface AnomalyReview {
   note?: string;
 }
 
+// ---- 출퇴근 시도 기록(기기) · 실패 보고 ----
+// 출근·퇴근 버튼을 누를 때마다 기기에 남기는 기록. 서버가 죽어 있어도 남아야 하므로 서버가 아니라 기기에 저장한다.
+// 실패(GPS·반경 밖·서버·앱 오류)한 시도는 근로자가 이 기록을 근거로 관리자에게 보고할 수 있다.
+export type AttemptKind = 'IN' | 'OUT';
+export type ReportReason = 'GPS_DENIED' | 'GPS_APPROX' | 'GPS_NONE' | 'OUT_OF_RANGE' | 'SERVER' | 'ERROR';
+//  OK=정상 기록 · PENDING=근무지 밖 승인요청으로 기록(관리자가 이미 보게 됨) · 나머지=실패
+export type AttemptResult = 'OK' | 'PENDING' | ReportReason;
+export interface AttemptLog {
+  id: string;
+  userId: string;
+  date: string; // 근무일 YYYY-MM-DD (KST)
+  kind: AttemptKind;
+  at: string; // 버튼을 누른 시각 ISO
+  result: AttemptResult;
+  detail?: string; // 화면에 나온 안내·오류 문구
+  point?: GeoPoint;
+  within?: boolean; // 근무지 반경 안으로 확인됐는지
+  workplaceName?: string; // 가장 가까운 근무지
+  distance?: number; // 그 근무지까지 거리(m)
+  trip?: boolean; // 출장으로 누른 시도
+  reportId?: string; // 이 시도로 보낸 보고
+}
+export type ReportStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'CANCELED';
+// 근로자 → 관리자 출퇴근 실패 보고(supabase/attendance_reports.sql). 승인하면 그 시각으로 출근/퇴근이 기록된다.
+export interface AttendanceReport {
+  id: string;
+  userId: string;
+  userName?: string;
+  date: string;
+  kind: AttemptKind;
+  attemptedAt: string; // 버튼을 누른 시각 ISO
+  reason: ReportReason;
+  detail?: string;
+  point?: GeoPoint;
+  within?: boolean;
+  workplaceName?: string;
+  distance?: number;
+  message?: string; // 근로자 설명
+  status: ReportStatus;
+  decidedBy?: string;
+  decidedAt?: string;
+  decisionNote?: string;
+  createdAt?: string; // 서버가 보고를 받은 시각
+}
+
 // 관리자가 기록하는 무단이탈(무단 이석) — 근태 점수 감점
 export interface AwayLog {
   id: string;

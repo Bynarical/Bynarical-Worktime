@@ -16,7 +16,7 @@ import {
 } from '@/components/ui';
 import { useStore, isActiveEmployee, isTestAccount } from '@/lib/store';
 import { useTheme } from '@/lib/theme';
-import { dateKey, minutesToHM, minutesToKor, minutesOfDay } from '@/lib/time';
+import { dateKey, minutesToHM, minutesToHMS, minutesToKor, minutesOfDay } from '@/lib/time';
 import { hoursToDayLabel, leaveCategoryLabel } from '@/lib/leave';
 import { leaveStyle } from '@/lib/palette';
 import { buildEmployeeOverview, EmployeeOverview, OverviewInput, TodayStatus } from '@/lib/adminOverview';
@@ -236,8 +236,8 @@ function EmployeeCard({ o, expanded, onToggle }: { o: EmployeeOverview; expanded
       : meta.tone === 'trip'
       ? t.trip
       : t.textFaint;
-  const inHM = o.today.checkInMin != null ? minutesToHM(o.today.checkInMin) : '--:--';
-  const outHM = o.today.checkOutMin != null ? minutesToHM(o.today.checkOutMin) : (o.today.status === 'WORKING' ? '근무 중' : '--:--');
+  const inHM = o.today.checkInMin != null ? minutesToHMS(o.today.checkInMin) : '--:--';
+  const outHM = o.today.checkOutMin != null ? minutesToHMS(o.today.checkOutMin) : (o.today.status === 'WORKING' ? '근무 중' : '--:--');
   const shortfallDays = o.month.shortfallDays;
 
   return (

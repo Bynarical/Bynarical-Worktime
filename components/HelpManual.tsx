@@ -3,6 +3,7 @@ import { Modal, View, Text, ScrollView, Pressable } from 'react-native';
 import { Card, Row, Body, Muted, Button, Divider, Badge } from './ui';
 import { useTheme } from '@/lib/theme';
 import { useStore } from '@/lib/store';
+import { minutesToHM } from '@/lib/time';
 
 function Section({ emoji, title, children }: { emoji: string; title: string; children: React.ReactNode }) {
   const t = useTheme();
@@ -61,7 +62,7 @@ export function HelpManual({ onClose }: { onClose: () => void }) {
             <Card>
               <Section emoji="⏰" title="근무 규칙 (근로계약 기준)">
                 <Step><Text style={{ fontWeight: '700' }}>코어타임 {wp.coreStart}–{wp.coreEnd}</Text>은 반드시 근무해야 합니다.</Step>
-                <Step>출근은 <Text style={{ fontWeight: '700' }}>{wp.earliestClockIn}~{wp.latestClockIn}</Text> 사이, {wp.clockInStepMinutes}분 단위로 선택합니다. {wp.latestClockIn}을 넘겨 출근하면 <Text style={{ fontWeight: '700' }}>지각</Text>입니다.</Step>
+                <Step>출근은 <Text style={{ fontWeight: '700' }}>{wp.earliestClockIn}~{wp.latestClockIn}</Text> 사이, {wp.clockInStepMinutes}분 단위로 올려 적용되며 초까지 따집니다(09:00:00까지 체크 → 09:00, 09:00:01 → {minutesToHM(540 + (wp.clockInStepMinutes || 30))}). {wp.latestClockIn}을 넘겨 출근하면 <Text style={{ fontWeight: '700' }}>지각</Text>입니다.</Step>
                 <Step>하루 소정근로는 <Text style={{ fontWeight: '700' }}>{wp.dailyWorkMinutes / 60}시간</Text>, 휴게 <Text style={{ fontWeight: '700' }}>{wp.breakStart}–{wp.breakEnd}</Text>(1시간)는 근로시간에서 제외됩니다.</Step>
                 <Step>퇴근 가능 = 적용 출근 + 소정근로 + 휴게. 그전에 퇴근하면 <Text style={{ fontWeight: '700' }}>조기퇴근</Text>, 실제 출근부터 센 실근로가 소정근로에 못 미치면 <Text style={{ fontWeight: '700' }}>근로부족</Text>으로 기록됩니다.</Step>
                 <Step>휴식은 점심 휴게시간을 최대한 활용해 주세요.</Step>
@@ -88,6 +89,14 @@ export function HelpManual({ onClose }: { onClose: () => void }) {
                   출장은 이동·현장 사정으로 소정근로를 다 못 채울 수 있어, <Text style={{ fontWeight: '700' }}>관리자가 인정(승인)</Text>하면
                   그 구간(종일 {wp.dailyWorkMinutes / 60}시간 · 오전/오후 {wp.dailyWorkMinutes / 120}시간)만큼 근로시간으로 인정되어
                   근로부족·조기퇴근·코어타임 미충족으로 잡히지 않습니다. (승인 전에는 실제 기록만 반영)
+                </Step>
+                <Step>
+                  회사에 평소처럼 출근했다가 출장을 나가면 근무 중 화면의 <Text style={{ fontWeight: '700' }}>[출장 나가기]</Text>에서
+                  오후·종일을 고르세요. 출장을 마치면 그 자리에서 [퇴근]을 누르면 됩니다(근무지 밖에서도 됨).
+                </Step>
+                <Step>
+                  위치 오류·서버 오류 등으로 출퇴근이 제대로 안 찍혔다면 오늘 탭 아래 <Text style={{ fontWeight: '700' }}>[시도 기록 보기]</Text>에서
+                  그때 누른 기록으로 관리자에게 보고하세요. 관리자가 승인하면 누른 시각으로 기록됩니다.
                 </Step>
               </Section>
             </Card>

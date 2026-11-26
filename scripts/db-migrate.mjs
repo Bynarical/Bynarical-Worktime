@@ -52,6 +52,7 @@ const MIGRATIONS = [
   'resign_date.sql',
   'employee_guard.sql',
   'leave_hours_numeric.sql',
+  'attendance_reports.sql',
 ];
 
 const TRACK = 'app_private.sql_migrations';

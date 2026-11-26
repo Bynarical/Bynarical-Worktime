@@ -15,6 +15,7 @@ import {
   MealAllowance,
   AwayLog,
   AnomalyReview,
+  AttendanceReport,
   LocationConsent,
 } from './types';
 
@@ -432,6 +433,73 @@ export async function upsertAnomalyReview(r: AnomalyReview) {
 }
 export async function deleteAnomalyReview(userId: string, date: string) {
   const { error } = await sb().from('anomaly_reviews').delete().eq('user_id', userId).eq('date', date);
+  if (error) throw error;
+}
+
+// ---------- 출퇴근 실패 보고 ----------
+// attendance_reports(supabase/attendance_reports.sql)가 아직 없거나 권한이 없으면 null — 캐시를 그대로 둔다.
+function reportFromRow(r: any): AttendanceReport {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    date: r.date,
+    kind: r.kind,
+    attemptedAt: r.attempted_at,
+    reason: r.reason,
+    detail: r.detail || undefined,
+    point: r.lat != null && r.lng != null ? { lat: r.lat, lng: r.lng, accuracy: r.accuracy ?? undefined } : undefined,
+    within: r.within ?? undefined,
+    workplaceName: r.workplace_name || undefined,
+    distance: r.distance_m ?? undefined,
+    message: r.message || undefined,
+    status: r.status,
+    decidedBy: r.decided_by || undefined,
+    decidedAt: r.decided_at || undefined,
+    decisionNote: r.decision_note || undefined,
+    createdAt: r.created_at || undefined,
+  };
+}
+export async function fetchReports(): Promise<AttendanceReport[] | null> {
+  const { data, error } = await sb().from('attendance_reports').select('*').order('created_at', { ascending: false });
+  if (error) {
+    console.warn('attendance_reports fetch (supabase/attendance_reports.sql 적용 필요?)', error.message);
+    return null;
+  }
+  return (data || []).map(reportFromRow);
+}
+export async function insertReport(r: AttendanceReport): Promise<AttendanceReport> {
+  const { data, error } = await sb()
+    .from('attendance_reports')
+    .insert({
+      id: r.id,
+      user_id: r.userId,
+      date: r.date,
+      kind: r.kind,
+      attempted_at: r.attemptedAt,
+      reason: r.reason,
+      detail: r.detail ?? null,
+      lat: r.point?.lat ?? null,
+      lng: r.point?.lng ?? null,
+      accuracy: r.point?.accuracy ?? null,
+      within: r.within ?? null,
+      workplace_name: r.workplaceName ?? null,
+      distance_m: r.distance != null && isFinite(r.distance) ? r.distance : null,
+      message: r.message ?? null,
+    })
+    .select('*')
+    .single();
+  if (error) throw error;
+  return reportFromRow(data);
+}
+export async function cancelReport(id: string) {
+  const { error } = await sb().from('attendance_reports').update({ status: 'CANCELED' }).eq('id', id);
+  if (error) throw error;
+}
+export async function decideReport(id: string, status: 'APPROVED' | 'REJECTED', by: string, note?: string) {
+  const { error } = await sb()
+    .from('attendance_reports')
+    .update({ status, decided_by: by, decided_at: new Date().toISOString(), decision_note: note ?? null })
+    .eq('id', id);
   if (error) throw error;
 }
 

@@ -23,21 +23,37 @@ import {
 import { useStore } from '@/lib/store';
 import { HelpManual } from '@/components/HelpManual';
 import { SignReminderPopup } from '@/components/SignReminderPopup';
+import { AttemptReportCard, AttemptLogModal } from '@/components/AttemptReports';
 import { getPreciseFix, nearestWorkplace, PreciseFix } from '@/lib/geo';
 import { computeDay, workEndMinutes, tripCoversWholeDay, TRIP_SEGMENT_LABELS, TRIP_STATUS_LABELS } from '@/lib/attendance';
 import { LEAVE_CATEGORY_ICONS, leaveCategoryLabel, leaveHoursText } from '@/lib/leave';
 import { labelColor, leaveStyle } from '@/lib/palette';
-import { ceilToStep, dateKey, minutesOfDay, minutesToHM, minutesToKor, timeHM, hmToMinutes } from '@/lib/time';
-import { GeoPoint, TripSegment, Workplace } from '@/lib/types';
+import { ceilToStep, dateKey, minutesOfDay, minutesToHM, minutesToKor, timeHM, timeHMS, hmToMinutes } from '@/lib/time';
+import { AttemptResult, GeoPoint, TripSegment, Workplace } from '@/lib/types';
 import { MEAL_DAILY_LIMIT, CONSENT_TEXT } from '@/lib/config';
 
-function useNow(intervalMs = 15000) {
+// 매초 갱신 — 초 경계 직후에 깨어나서 화면 시계·'지금 출근하면' 적용 시각이 실제 초와 어긋나지 않게 한다
+// (30분 단위 적용이 00초/01초로 갈리므로 몇 초라도 늦게 바뀌면 안 된다).
+function useNow(intervalMs = 1000) {
   const [now, setNow] = useState(() => new Date().getTime());
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date().getTime()), intervalMs);
-    return () => clearInterval(id);
+    let id: ReturnType<typeof setTimeout>;
+    const schedule = (from: number) => {
+      id = setTimeout(() => {
+        const n = new Date().getTime();
+        setNow(n);
+        schedule(n);
+      }, intervalMs - (from % intervalMs) + 5);
+    };
+    schedule(new Date().getTime());
+    return () => clearTimeout(id);
   }, [intervalMs]);
   return now;
+}
+
+// 'HH:MM:SS' → ['HH:MM', ':SS'] — 초는 조금 작게 붙여 보여준다
+function splitSec(hms: string): [string, string] {
+  return [hms.slice(0, 5), hms.slice(5)];
 }
 
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
@@ -72,6 +88,14 @@ export default function Today() {
   const [showHelp, setShowHelp] = useState(false);
   const [consentBusy, setConsentBusy] = useState(false);
   const [consentMsg, setConsentMsg] = useState('');
+  // 출퇴근 시도 기록 창(focus=바로 보고 작성할 시도)
+  const [logModal, setLogModal] = useState<{ open: boolean; focus?: string }>({ open: false });
+  // 근무 중 출장 나가기
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [switchSeg, setSwitchSeg] = useState<TripSegment>('PM');
+  const [switchNote, setSwitchNote] = useState('');
+  // 반경 밖·위치 오류 안내를 띄운 첫 시도 시각 — 이어서 [승인요청 출근]·[출장으로 기록]을 누르면 이 시각으로 기록
+  const firstTry = useRef<number | null>(null);
 
   const consented = s.consents.some((c) => c.userId === s.user?.id);
 
@@ -135,36 +159,52 @@ export default function Today() {
     return fix;
   }
 
+  // 위치 문제 → 시도 기록의 실패 종류
+  function failReason(fix: PreciseFix): AttemptResult {
+    if (fix.ok) return 'OUT_OF_RANGE';
+    return fix.reason === 'denied' ? 'GPS_DENIED' : fix.reason === 'approximate' ? 'GPS_APPROX' : 'GPS_NONE';
+  }
+
+  // 출근·퇴근 버튼을 누를 때마다 결과(정상/승인요청/GPS·반경·서버·앱 오류)를 기기에 남긴다 — 실패하면 이 기록으로 관리자에게 보고.
   async function doCheckIn(kind: 'WORK' | 'TRIP', override = false) {
     if (busy) return;
+    const pressedAt = new Date().getTime();
+    // 출근 시각은 버튼을 누른 순간 — 위치 확인에 걸리는 몇 초 때문에 09:00:00이 09:00:0x(→09:30 적용)로 밀리지 않게.
+    // 반경 밖 안내를 보고 5분 안에 [승인요청 출근]·[출장으로 기록]을 누르면 처음 누른 시각으로 기록한다.
+    const at = override && firstTry.current != null && pressedAt - firstTry.current < 5 * 60000 ? firstTry.current : pressedAt;
+    const atIso = new Date(at).toISOString();
     setBusy(true);
-    const fix = await measure(override);
-    const point = fix.point;
-    const n = point ? nearestWorkplace(point, s.settings.workplaces) : null;
-    const workplace: Workplace | null = n?.workplace ?? null;
-    const dist = n?.distance ?? Infinity;
-    const within = fix.ok && !!n?.within; // 정확한 위치일 때만 반경 내로 인정
-    if (kind === 'WORK' && !within && !override) {
-      setGeoMsg(
-        fixProblem(fix) ??
-          `근무지 반경 밖입니다 (${workplace?.name ?? '가장 가까운 근무지'}까지 ${Math.round(dist)}m${accLabel(point)}). 출장이 아니라면 위치를 확인하세요.`
-      );
-      setConfirmOutOfRange(true);
-      setBusy(false);
-      return;
-    }
-    // 근무지 밖 일반 출근(출장 아님)은 관리자 승인 대기로 기록
-    const pendingApproval = kind === 'WORK' && !within;
-    const ok = await s.checkIn({
-      type: kind,
-      tripSegment: kind === 'TRIP' ? tripSeg : undefined,
-      point: point ?? undefined,
-      workplace,
-      within,
-      pending: pendingApproval,
-    });
-    setGeoMsg(
-      !ok
+    let where: { point?: GeoPoint; within?: boolean; workplaceName?: string; distance?: number } = {};
+    try {
+      const fix = await measure(override);
+      const point = fix.point;
+      const n = point ? nearestWorkplace(point, s.settings.workplaces) : null;
+      const workplace: Workplace | null = n?.workplace ?? null;
+      const dist = n?.distance ?? Infinity;
+      const within = fix.ok && !!n?.within; // 정확한 위치일 때만 반경 내로 인정
+      where = { point: point ?? undefined, within, workplaceName: workplace?.name, distance: isFinite(dist) ? dist : undefined };
+      if (kind === 'WORK' && !within && !override) {
+        const msg =
+          fixProblem(fix) ??
+          `근무지 반경 밖입니다 (${workplace?.name ?? '가장 가까운 근무지'}까지 ${Math.round(dist)}m${accLabel(point)}). 출장이 아니라면 위치를 확인하세요.`;
+        setGeoMsg(msg);
+        setConfirmOutOfRange(true);
+        firstTry.current = pressedAt;
+        s.logAttempt({ kind: 'IN', at: new Date(pressedAt).toISOString(), result: failReason(fix), detail: msg, ...where });
+        return;
+      }
+      // 근무지 밖 일반 출근(출장 아님)은 관리자 승인 대기로 기록
+      const pendingApproval = kind === 'WORK' && !within;
+      const ok = await s.checkIn({
+        type: kind,
+        tripSegment: kind === 'TRIP' ? tripSeg : undefined,
+        point: point ?? undefined,
+        workplace,
+        within,
+        pending: pendingApproval,
+        at,
+      });
+      const msg = !ok
         ? '⚠️ 서버 저장 실패 — 인터넷 연결을 확인해 주세요. 기록은 임시 저장했고, 연결되면 자동으로 전송합니다.'
         : pendingApproval
         ? fix.ok
@@ -176,33 +216,75 @@ export default function Today() {
         ? within
           ? `✓ ${workplace?.name} 반경 내 확인 (${Math.round(dist)}m${accLabel(point)})`
           : `기록됨 (반경 밖 ${Math.round(dist)}m)`
-        : '기록됨 (위치 없음)'
-    );
-    // 출근 직후 퇴근 체크를 각인시키는 리마인드(알림 대신 화면 안내). 저장 성공 시에만.
-    if (ok) setCheckoutNotice(true);
-    setConfirmOutOfRange(false);
-    setBusy(false);
+        : '기록됨 (위치 없음)';
+      setGeoMsg(msg);
+      s.logAttempt({
+        kind: 'IN',
+        at: atIso,
+        result: !ok ? 'SERVER' : pendingApproval ? 'PENDING' : 'OK',
+        detail: !ok || pendingApproval ? msg : undefined,
+        trip: kind === 'TRIP',
+        ...where,
+      });
+      // 출근 직후 퇴근 체크를 각인시키는 리마인드(알림 대신 화면 안내). 저장 성공 시에만.
+      if (ok) setCheckoutNotice(true);
+      setConfirmOutOfRange(false);
+      firstTry.current = null;
+    } catch (e: any) {
+      const why = e?.message || String(e || '알 수 없는 오류');
+      setGeoMsg(`⚠️ 출근을 기록하지 못했습니다 (${why}). 다시 눌러 보고, 계속 안 되면 아래 [시도 기록]에서 관리자에게 보고해 주세요.`);
+      s.logAttempt({ kind: 'IN', at: atIso, result: 'ERROR', detail: why, trip: kind === 'TRIP', ...where });
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function doCheckOut() {
     if (busy) return;
+    const at = new Date().getTime(); // 퇴근 시각도 버튼을 누른 순간
+    const atIso = new Date(at).toISOString();
     setBusy(true);
-    const fix = await measure(false);
-    const point = fix.point;
-    const n = point ? nearestWorkplace(point, s.settings.workplaces) : null;
-    const dist = n?.distance ?? Infinity;
-    const within = fix.ok && !!n?.within;
-    const ok = await s.checkOut({ point, within });
-    setGeoMsg(
-      !ok
+    let where: { point?: GeoPoint; within?: boolean; workplaceName?: string; distance?: number } = {};
+    try {
+      const fix = await measure(false);
+      const point = fix.point;
+      const n = point ? nearestWorkplace(point, s.settings.workplaces) : null;
+      const dist = n?.distance ?? Infinity;
+      const within = fix.ok && !!n?.within;
+      where = { point: point ?? undefined, within, workplaceName: n?.workplace?.name, distance: isFinite(dist) ? dist : undefined };
+      const ok = await s.checkOut({ point, within, at });
+      const msg = !ok
         ? '⚠️ 서버 저장 실패 — 인터넷 연결을 확인해 주세요. 퇴근 기록은 임시 저장했고, 연결되면 자동으로 전송합니다.'
         : !point
         ? '퇴근 기록됨 (위치 없음)'
         : fix.ok
         ? `퇴근 기록됨 (${Math.round(dist)}m${accLabel(point)})`
-        : `퇴근 기록됨 — 정확한 위치가 아니라 근무지 확인은 안 됐습니다 (${Math.round(dist)}m${accLabel(point)}).`
-    );
+        : `퇴근 기록됨 — 정확한 위치가 아니라 근무지 확인은 안 됐습니다 (${Math.round(dist)}m${accLabel(point)}).`;
+      setGeoMsg(msg);
+      // 퇴근은 위치와 상관없이 기록되므로 실패는 저장 실패뿐이다
+      s.logAttempt({ kind: 'OUT', at: atIso, result: ok ? 'OK' : 'SERVER', detail: ok && fix.ok ? undefined : msg, ...where });
+    } catch (e: any) {
+      const why = e?.message || String(e || '알 수 없는 오류');
+      setGeoMsg(`⚠️ 퇴근을 기록하지 못했습니다 (${why}). 다시 눌러 보고, 계속 안 되면 아래 [시도 기록]에서 관리자에게 보고해 주세요.`);
+      s.logAttempt({ kind: 'OUT', at: atIso, result: 'ERROR', detail: why, ...where });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // 회사에 출근한 뒤 출장 나가기 — 출근 기록은 그대로, 오늘을 출장(승인 대기)으로 바꾼다
+  async function doSwitchTrip() {
+    if (busy) return;
+    setBusy(true);
+    const ok = await s.switchToTrip(switchSeg, switchNote);
     setBusy(false);
+    setSwitchOpen(false);
+    setSwitchNote('');
+    setGeoMsg(
+      ok
+        ? `✈️ ${TRIP_SEGMENT_LABELS[switchSeg]} 출장으로 기록됨 — 관리자 승인 후 그 구간이 근로시간으로 인정됩니다. 출장을 마치면 그 자리에서 [퇴근하기]를 눌러주세요.`
+        : '⚠️ 서버 저장 실패 — 인터넷 연결을 확인해 주세요. 기록은 임시 저장했고, 연결되면 자동으로 전송합니다.'
+    );
   }
 
   // 최초 출퇴근 전 위치정보 수집·이용 동의 필수
@@ -267,6 +349,7 @@ export default function Today() {
         ) : (
           <Text style={{ color: '#fff', fontSize: 52, fontWeight: '800', letterSpacing: -2, textAlign: 'center', paddingVertical: 8 }}>
             {timeHM(now)}
+            <Text style={{ fontSize: 30, fontWeight: '700', letterSpacing: -1 }}>{splitSec(timeHMS(now))[1]}</Text>
           </Text>
         )}
 
@@ -305,6 +388,11 @@ export default function Today() {
               ? '관리자가 출장 인정을 하지 않았습니다. 실제 출퇴근 기록만 근로시간으로 계산됩니다.'
               : '관리자 승인을 기다리는 중입니다. 승인되면 출장 구간만큼 근로시간으로 인정됩니다.'}
           </Muted>
+          {state === 'working' && (comp.tripStatus ?? 'REQUESTED') === 'REQUESTED' && (
+            <Pressable onPress={() => s.cancelTrip()} hitSlop={8}>
+              <Text style={{ color: t.textDim, fontSize: 12, fontWeight: '700' }}>출장 취소 (일반 근무로 되돌리기)</Text>
+            </Pressable>
+          )}
         </Card>
       )}
 
@@ -319,6 +407,9 @@ export default function Today() {
           <Button label="지금 다시 전송" variant="outline" small icon="🔄" onPress={() => s.resyncRecords()} />
         </Card>
       )}
+
+      {/* 📮 제대로 기록되지 않은 출퇴근 시도 → 관리자에게 보고 */}
+      <AttemptReportCard onOpen={(focus) => setLogModal({ open: true, focus })} />
 
       {/* 🔔 출근 직후 리마인드 — 퇴근 가능 시각 각인 + 퇴근 체크 당부 */}
       {checkoutNotice && state === 'working' && (
@@ -391,13 +482,15 @@ export default function Today() {
         <Card>
           <Text style={{ fontWeight: '700', color: t.text }}>지금 출근하면</Text>
           <Row style={{ gap: 10 }}>
-            <StatTile label="적용 출근" value={minutesToHM(previewStartMin)} color={t.primary} />
+            <StatTile label="적용 출근" value={minutesToHM(previewStartMin)} color={t.primary} sub={`${minutesToHM(previewStartMin)}:00까지`} />
             <StatTile label="퇴근 가능" value={minutesToHM(previewOutMin)} color={t.success} />
             <StatTile label="소정근로" value={minutesToKor(comp.requiredMinutes)} />
           </Row>
           <Muted size={12}>
-            출근 시각은 {policy.clockInStepMinutes}분 단위로 자동 적용되어 퇴근 가능 시각을 정합니다 (예: 8:20 → 8:30).
-            실근로 시간과 근태 점수는 30분 단위가 아니라 실제 출근시각부터 분 단위로 계산됩니다.
+            출근 시각은 {policy.clockInStepMinutes}분 단위로 올려 적용되며 초까지 따집니다 — {minutesToHM(previewStartMin)}:00까지
+            누르면 {minutesToHM(previewStartMin)}, {minutesToHM(previewStartMin)}:01부터는{' '}
+            {minutesToHM(previewStartMin + (policy.clockInStepMinutes || 30))} 적용. 적용 출근이 퇴근 가능 시각을 정합니다.
+            실근로 시간과 근태 점수는 30분 단위가 아니라 실제 출근시각부터 계산됩니다.
           </Muted>
           <Muted size={12} style={{ color: t.primary }}>🔔 퇴근할 때 [퇴근하기] 버튼 꼭 눌러주세요.</Muted>
           {previewStartMin > hmToMinutes(policy.latestClockIn) + 0.01 && (
@@ -413,7 +506,12 @@ export default function Today() {
       {state === 'working' && (
         <Card>
           <Row style={{ gap: 10 }}>
-            <StatTile label="출근" value={rec?.checkIn ? timeHM(Date.parse(rec.checkIn)) : '-'} sub={`적용 ${minutesToHM(comp.effectiveStartMin)}`} />
+            <StatTile
+              label="출근"
+              value={rec?.checkIn ? splitSec(timeHMS(Date.parse(rec.checkIn)))[0] : '-'}
+              valueSuffix={rec?.checkIn ? splitSec(timeHMS(Date.parse(rec.checkIn)))[1] : undefined}
+              sub={`적용 ${minutesToHM(comp.effectiveStartMin)}`}
+            />
             <StatTile
               label="퇴근 가능"
               value={tripCoversWholeDay(comp) ? '출장 인정' : minutesToHM(comp.expectedOutMin)}
@@ -434,11 +532,51 @@ export default function Today() {
             {remaining <= 0 ? ' · 지금 퇴근 가능 ✓' : ''}
           </Muted>
           <Muted size={12}>
-            ⏱️ 실근로 {minutesToKor(comp.workedMinutes)} — 실제 출근({rec?.checkIn ? timeHM(Date.parse(rec.checkIn)) : '-'})부터 분 단위로 계산되어
+            ⏱️ 실근로 {minutesToKor(comp.workedMinutes)} — 실제 출근({rec?.checkIn ? timeHMS(Date.parse(rec.checkIn)) : '-'})부터 계산되어
             근태 점수에 그대로 반영됩니다. 퇴근 가능 시각은 적용 출근({minutesToHM(comp.effectiveStartMin)}) 기준입니다.
           </Muted>
           {minutesOfDay(now) >= hmToMinutes(policy.breakStart) && minutesOfDay(now) < hmToMinutes(policy.breakEnd) && (
             <Muted size={12}>🍽️ 현재 휴게시간입니다.</Muted>
+          )}
+
+          {/* ✈️ 회사에 출근한 뒤 출장 나가기 — 출근할 때 출장 모드를 켜지 않았어도 여기서 바꾼다 */}
+          {rec?.type !== 'TRIP' && (
+            <>
+              <Divider />
+              {switchOpen ? (
+                <View style={{ gap: 8 }}>
+                  <Body style={{ fontWeight: '700', color: t.trip }}>✈️ 출장 나가기</Body>
+                  <Row style={{ flexWrap: 'wrap' }}>
+                    {(['PM', 'FULL'] as TripSegment[]).map((seg) => (
+                      <Chip
+                        key={seg}
+                        label={seg === 'PM' ? `오후 출장 ${policy.dailyWorkMinutes / 120}h` : `종일 출장 ${policy.dailyWorkMinutes / 60}h`}
+                        active={switchSeg === seg}
+                        color={t.trip}
+                        small
+                        onPress={() => setSwitchSeg(seg)}
+                      />
+                    ))}
+                  </Row>
+                  <Field value={switchNote} onChangeText={setSwitchNote} placeholder="출장지·목적 (선택)" maxLength={100} />
+                  <Row>
+                    <View style={{ flex: 1 }}>
+                      <Button label="출장으로 기록" variant="trip" small icon="✈️" loading={busy} onPress={doSwitchTrip} />
+                    </View>
+                    <Button label="닫기" variant="neutral" small onPress={() => setSwitchOpen(false)} />
+                  </Row>
+                  <Muted size={11}>
+                    오늘 출근 기록은 그대로 두고 출장(승인 대기)으로 바꿉니다. 관리자가 인정하면 그 구간만큼 근로시간으로 인정되어
+                    근로부족·조기퇴근으로 잡히지 않습니다. 출장을 마치면 그 자리에서 [퇴근하기]를 눌러주세요(근무지 밖에서도 됩니다).
+                  </Muted>
+                </View>
+              ) : (
+                <>
+                  <Button label="출장 나가기 (오후·종일)" variant="outline" small icon="✈️" onPress={() => setSwitchOpen(true)} />
+                  <Muted size={11}>회사에 출근했다가 출장을 나가면 눌러주세요.</Muted>
+                </>
+              )}
+            </>
           )}
 
           {/* 외출(중간 연차) — 근무 중에만 */}
@@ -480,8 +618,17 @@ export default function Today() {
         <Card>
           <Text style={{ fontWeight: '700', color: t.text }}>오늘 근무 완료 🎉</Text>
           <Row style={{ gap: 10 }}>
-            <StatTile label="출근" value={rec?.checkIn ? timeHM(Date.parse(rec.checkIn)) : '-'} sub={`적용 ${minutesToHM(comp.effectiveStartMin)}`} />
-            <StatTile label="퇴근" value={rec?.checkOut ? timeHM(Date.parse(rec.checkOut)) : '-'} />
+            <StatTile
+              label="출근"
+              value={rec?.checkIn ? splitSec(timeHMS(Date.parse(rec.checkIn)))[0] : '-'}
+              valueSuffix={rec?.checkIn ? splitSec(timeHMS(Date.parse(rec.checkIn)))[1] : undefined}
+              sub={`적용 ${minutesToHM(comp.effectiveStartMin)}`}
+            />
+            <StatTile
+              label="퇴근"
+              value={rec?.checkOut ? splitSec(timeHMS(Date.parse(rec.checkOut)))[0] : '-'}
+              valueSuffix={rec?.checkOut ? splitSec(timeHMS(Date.parse(rec.checkOut)))[1] : undefined}
+            />
             <StatTile
               label={comp.tripMinutes > 0 ? '인정근로' : '실근로'}
               value={minutesToKor(comp.recognizedMinutes)}
@@ -563,7 +710,7 @@ export default function Today() {
             <Row style={{ justifyContent: 'space-between' }}>
               <View style={{ flex: 1 }}>
                 <Body style={{ fontWeight: '600' }}>출장 모드</Body>
-                <Muted size={12}>근무지 반경 검증을 생략합니다</Muted>
+                <Muted size={12}>근무지 반경 검증을 생략합니다 · 회사에 들렀다 나가는 출장은 평소처럼 출근한 뒤 [출장 나가기]</Muted>
               </View>
               <Switch value={trip} onValueChange={setTrip} color={t.trip} />
             </Row>
@@ -597,6 +744,13 @@ export default function Today() {
       {state === 'working' && <Button label="퇴근하기" icon="🔴" variant="danger" loading={busy} onPress={doCheckOut} />}
 
       {state === 'done' && <Button label="이력 보기" variant="outline" onPress={() => router.push('/(tabs)/history')} />}
+
+      <Pressable onPress={() => setLogModal({ open: true })} hitSlop={6}>
+        <Text style={{ color: t.textFaint, fontSize: 12, textAlign: 'center' }}>
+          출퇴근이 제대로 안 찍혔나요? 📜 시도 기록 보기 · 관리자에게 보고
+        </Text>
+      </Pressable>
+      {logModal.open && <AttemptLogModal focusAttemptId={logModal.focus} onClose={() => setLogModal({ open: false })} />}
       <Divider />
 
       {showHelp && <HelpManual onClose={() => setShowHelp(false)} />}

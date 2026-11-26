@@ -24,9 +24,12 @@ import {
   AwayLog,
   AnomalyReview,
   LocationConsent,
+  AttemptLog,
+  AttendanceReport,
 } from './types';
 import { chainHash } from './hash';
-import { confIntegrityHash } from './confirmation';
+import { confIntegrityHash, confirmationCovering } from './confirmation';
+import { isFailedAttempt, pruneAttempts, reportApprovalPlan, REPORT_REASON_LABELS } from './attemptLog';
 import { PeriodKind, PeriodDay, PeriodClearPlan } from './period';
 import { dateKey, ceilTimeToStep, timeHM, hmToMinutes } from './time';
 import { supabase, isSupabaseConfigured, makeTempClient } from './supabase';
@@ -116,8 +119,9 @@ interface StoreValue {
     workplace?: Workplace | null;
     within?: boolean;
     pending?: boolean;
+    at?: number; // 버튼을 누른 시각(epoch ms). 위치 확인에 걸린 몇 초가 출근 시각에 더해지지 않게 한다.
   }) => Promise<boolean>;
-  checkOut: (args: { point?: GeoPoint; within?: boolean }) => Promise<boolean>;
+  checkOut: (args: { point?: GeoPoint; within?: boolean; at?: number }) => Promise<boolean>;
   unsynced: AttendanceRecord[]; // 서버 저장 실패로 재전송 대기 중인 기록
   resyncRecords: () => Promise<void>; // 미저장 기록 수동 재전송
   clearAllRecords: () => Promise<void>;
@@ -177,6 +181,17 @@ interface StoreValue {
   recordConsent: () => Promise<{ ok: boolean; error?: string }>;
   updateWorkPolicy: (patch: Partial<WorkPolicy>) => Promise<void>;
   updateLeavePolicy: (patch: Partial<LeavePolicy>) => Promise<void>;
+
+  // 근무 중 출장 전환 — 회사에 출근했다가 출장을 나갈 때(오후/종일). 관리자 승인 대기로 들어간다.
+  switchToTrip: (segment: TripSegment, note?: string) => Promise<boolean>;
+  cancelTrip: () => Promise<boolean>; // 승인 전 출장을 일반 근무로 되돌림
+  // 출퇴근 시도 기록(기기에만) · 실패 보고
+  attempts: AttemptLog[]; // 지금 사용자의 시도 기록(최신순)
+  logAttempt: (a: Omit<AttemptLog, 'id' | 'userId' | 'date'>) => void;
+  reports: AttendanceReport[]; // 직원=본인 보고, 관리자=전체
+  submitReport: (attemptId: string, message?: string) => Promise<{ ok: boolean; error?: string }>;
+  cancelReport: (id: string) => Promise<void>;
+  adminDecideReport: (id: string, approve: boolean, note?: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const Ctx = createContext<StoreValue | null>(null);
@@ -203,6 +218,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [awayLogs, setAwayLogs] = useState<AwayLog[]>([]);
   const [anomalyReviews, setAnomalyReviews] = useState<AnomalyReview[]>([]);
   const [consents, setConsents] = useState<LocationConsent[]>([]);
+  // 출퇴근 시도 기록(이 기기, 모든 사용자 항목) — 서버가 아니라 기기에 남긴다(서버 장애 때도 남아야 하므로)
+  const [deviceAttempts, setDeviceAttempts] = useState<AttemptLog[]>([]);
+  const attemptsRef = useRef<AttemptLog[]>([]);
+  const [reports, setReports] = useState<AttendanceReport[]>([]);
   // 초기 비밀번호에서 한 번이라도 변경했는지 (auth user_metadata.password_changed)
   const [passwordChanged, setPasswordChanged] = useState(true);
 
@@ -257,6 +276,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (cAway) setAwayLogs(cAway);
       const cReview = await getItem<AnomalyReview[]>(STORAGE_KEYS.ANOMALY_REVIEWS);
       if (cReview) setAnomalyReviews(cReview);
+      const cAtt = await getItem<AttemptLog[]>(STORAGE_KEYS.ATTEMPT_LOG);
+      if (cAtt) {
+        attemptsRef.current = cAtt;
+        setDeviceAttempts(cAtt);
+      }
+      const cRep = await getItem<AttendanceReport[]>(STORAGE_KEYS.REPORTS);
+      if (cRep) setReports(cRep);
 
       if (!supabase) {
         setReady(true);
@@ -285,6 +311,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setMeals([]);
           setAwayLogs([]);
           setAnomalyReviews([]);
+          setReports([]);
           setConsents([]);
         }
       });
@@ -293,7 +320,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   async function loadAll(userId: string) {
-    const [me, pmap, recs, lvs, confs, wps, pol, adjs, hols, mealsData, consentsData, awayData, reviewData] = await Promise.all([
+    const [me, pmap, recs, lvs, confs, wps, pol, adjs, hols, mealsData, consentsData, awayData, reviewData, reportData] = await Promise.all([
       api.fetchProfile(userId),
       api.fetchProfilesMap(),
       api.fetchRecords(),
@@ -307,6 +334,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       api.fetchConsents().catch(() => [] as LocationConsent[]),
       api.fetchAwayLogs().catch(() => [] as AwayLog[]),
       api.fetchAnomalyReviews().catch(() => null),
+      api.fetchReports().catch(() => null),
     ]);
     const recs2 = recs.map((r) => ({ ...r, userName: pmap[r.userId]?.name, empNo: pmap[r.userId]?.empNo }));
     const lvs2 = lvs.map((l) => ({ ...l, userName: pmap[l.userId]?.name, empNo: pmap[l.userId]?.empNo }));
@@ -325,6 +353,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAwayLogs(away2);
     // reviewData=null → 테이블 미적용/권한 없음. 로컬 캐시를 지우지 않고 그대로 둔다.
     if (reviewData) setAnomalyReviews(reviewData);
+    // reportData=null → attendance_reports 미적용/권한 없음. 캐시 유지.
+    const reports2 = reportData ? reportData.map((r) => ({ ...r, userName: pmap[r.userId]?.name })) : null;
+    if (reports2) setReports(reports2);
     setConsents(consentsData);
     // 캐시
     if (me) await setItem(STORAGE_KEYS.USER, me);
@@ -332,6 +363,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     await setItem(STORAGE_KEYS.MEALS, meals2);
     await setItem(STORAGE_KEYS.AWAY, away2);
     if (reviewData) await setItem(STORAGE_KEYS.ANOMALY_REVIEWS, reviewData);
+    if (reports2) await setItem(STORAGE_KEYS.REPORTS, reports2);
     await setItem(STORAGE_KEYS.HOLIDAYS, hols);
     await setItem(STORAGE_KEYS.RECORDS, recs2);
     await setItem(STORAGE_KEYS.LEAVES, lvs2);
@@ -528,10 +560,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }
 
   // ---- attendance ----
-  const checkIn: StoreValue['checkIn'] = async ({ type, tripSegment, point, workplace, within, pending }) => {
+  const checkIn: StoreValue['checkIn'] = async ({ type, tripSegment, point, workplace, within, pending, at }) => {
     if (!user) return false;
-    const d = dateKey();
-    const nowMsVal = new Date().getTime();
+    // 출근 시각 = 버튼을 누른 순간(초 단위로 30분 적용이 갈리므로 위치 확인 대기시간을 넣지 않는다)
+    const nowMsVal = at ?? new Date().getTime();
+    const d = dateKey(nowMsVal);
     const nowIso = new Date(nowMsVal).toISOString();
     const existing = records.find((r) => r.userId === user.id && r.date === d);
     const base0: AttendanceRecord =
@@ -566,13 +599,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return await persistRecord(rec);
   };
 
-  const checkOut: StoreValue['checkOut'] = async ({ point, within }) => {
+  const checkOut: StoreValue['checkOut'] = async ({ point, within, at }) => {
     if (!user) return false;
-    const d = dateKey();
+    const atMs = at ?? new Date().getTime(); // 퇴근 시각도 버튼을 누른 순간
+    const d = dateKey(atMs);
     const existing = records.find((r) => r.userId === user.id && r.date === d);
     if (!existing) return true; // 출근 기록이 없으면 할 일 없음(실패 아님)
     const nowIso = new Date().toISOString();
-    const rec: AttendanceRecord = { ...existing, checkOut: nowIso, outLocation: point, outVerified: within, updatedAt: nowIso };
+    const rec: AttendanceRecord = {
+      ...existing,
+      checkOut: new Date(atMs).toISOString(),
+      outLocation: point,
+      outVerified: within,
+      updatedAt: nowIso,
+    };
     rec.prevHash = lastHash(myRecords().filter((r) => r.id !== rec.id));
     rec.hash = chainHash(rec.prevHash, rec as any);
     return await persistRecord(rec);
@@ -642,6 +682,165 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const adminDeleteRecord: StoreValue['adminDeleteRecord'] = async (id) => {
     setRecords((prev) => prev.filter((r) => r.id !== id));
     if (supabase) await api.adminDeleteRecord(id).catch((e) => console.warn('admin del rec', e));
+  };
+
+  // ---- 근무 중 출장 전환 ----
+  // 회사에 평소처럼 출근(반경 확인)한 뒤 출장을 나가는 경우. 출근 시각·위치는 그대로 두고 출장(승인 대기)으로 바꾼다.
+  const switchToTrip: StoreValue['switchToTrip'] = async (segment, note) => {
+    if (!user) return false;
+    const existing = records.find((r) => r.userId === user.id && r.date === dateKey());
+    if (!existing?.checkIn || existing.checkOut || existing.type === 'TRIP') return false;
+    const nowIso = new Date().toISOString();
+    const rec: AttendanceRecord = {
+      ...existing,
+      type: 'TRIP',
+      tripSegment: segment,
+      tripStatus: 'REQUESTED',
+      tripNote: note?.trim() || undefined,
+      tripDecidedBy: undefined,
+      tripDecidedAt: undefined,
+      updatedAt: nowIso,
+    };
+    rec.prevHash = lastHash(myRecords().filter((r) => r.id !== rec.id));
+    rec.hash = chainHash(rec.prevHash, rec as any);
+    return await persistRecord(rec);
+  };
+  // 승인 전 출장 취소 → 일반 근무. 반경 안에서 출근한 게 아니면(출장 모드 출근) 근무지 밖 출근 승인 대기로 돌린다.
+  const cancelTrip: StoreValue['cancelTrip'] = async () => {
+    if (!user) return false;
+    const existing = records.find((r) => r.userId === user.id && r.date === dateKey());
+    if (!existing || existing.type !== 'TRIP' || (existing.tripStatus ?? 'REQUESTED') !== 'REQUESTED') return false;
+    const nowIso = new Date().toISOString();
+    const rec: AttendanceRecord = {
+      ...existing,
+      type: 'WORK',
+      tripSegment: undefined,
+      tripStatus: undefined,
+      tripNote: undefined,
+      tripDecidedBy: undefined,
+      tripDecidedAt: undefined,
+      pending: !!existing.pending || !existing.inVerified,
+      updatedAt: nowIso,
+    };
+    rec.prevHash = lastHash(myRecords().filter((r) => r.id !== rec.id));
+    rec.hash = chainHash(rec.prevHash, rec as any);
+    return await persistRecord(rec);
+  };
+
+  // ---- 출퇴근 시도 기록 · 실패 보고 ----
+  function saveAttempts(next: AttemptLog[]) {
+    attemptsRef.current = next;
+    setDeviceAttempts(next);
+    setItem(STORAGE_KEYS.ATTEMPT_LOG, next).catch(() => {});
+  }
+  const logAttempt: StoreValue['logAttempt'] = (a) => {
+    if (!user || previewing) return; // 미리보기는 남기지 않음(관리자 기기에 직원 기록이 쌓이지 않게)
+    const entry: AttemptLog = { ...a, id: uid('att'), userId: user.id, date: dateKey(Date.parse(a.at)) };
+    saveAttempts(pruneAttempts([entry, ...attemptsRef.current], dateKey()));
+  };
+  const submitReport: StoreValue['submitReport'] = async (attemptId, message) => {
+    if (!user) return { ok: false, error: '로그인이 필요합니다.' };
+    const a = attemptsRef.current.find((x) => x.id === attemptId && x.userId === user.id);
+    if (!a || !isFailedAttempt(a)) return { ok: false, error: '보고할 수 있는 시도가 아닙니다.' };
+    const draft: AttendanceReport = {
+      id: uid('rpt'),
+      userId: user.id,
+      userName: user.name,
+      date: a.date,
+      kind: a.kind,
+      attemptedAt: a.at,
+      reason: a.result,
+      detail: a.detail,
+      point: a.point,
+      within: a.within,
+      workplaceName: a.workplaceName,
+      distance: a.distance,
+      message: message?.trim() || undefined,
+      status: 'REQUESTED',
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      const saved = (await api.insertReport(draft)) || draft; // 미리보기(sandbox)는 저장 없이 화면에만
+      setReports((prev) => [{ ...saved, userName: user.name }, ...prev.filter((r) => r.id !== saved.id)]);
+      saveAttempts(attemptsRef.current.map((x) => (x.id === a.id ? { ...x, reportId: saved.id } : x)));
+      return { ok: true };
+    } catch (e: any) {
+      return {
+        ok: false,
+        error: `보고를 보내지 못했습니다 (${e?.message || '서버 연결 오류'}). 시도 기록은 이 기기에 남아 있으니 잠시 후 다시 보고해 주세요.`,
+      };
+    }
+  };
+  const cancelReport: StoreValue['cancelReport'] = async (id) => {
+    setReports((prev) => prev.map((r) => (r.id === id && r.status === 'REQUESTED' ? { ...r, status: 'CANCELED' } : r)));
+    if (supabase) await api.cancelReport(id).catch((e) => console.warn('cancel report', e));
+  };
+  // 관리자: 보고 승인 → 그 시각으로 출근/퇴근 기록 반영(주간 서명 잠금이면 불가) / 반려 → 기록은 그대로
+  const adminDecideReport: StoreValue['adminDecideReport'] = async (id, approve, note) => {
+    const rep = reports.find((r) => r.id === id);
+    if (!rep) return { ok: false, error: '보고를 찾을 수 없습니다.' };
+    if (rep.status !== 'REQUESTED') return { ok: false, error: '이미 처리된 보고입니다.' };
+    const by = user?.name || 'admin';
+    const nowIso = new Date().toISOString();
+    let savedRec: AttendanceRecord | null = null;
+    if (approve) {
+      if (confirmationCovering(confirmations, rep.userId, rep.date))
+        return { ok: false, error: '확인·서명으로 잠긴 주간이라 기록을 바꿀 수 없습니다. 직원이 [이력]에서 서명을 해제해야 합니다.' };
+      const existing = records.find((r) => r.userId === rep.userId && r.date === rep.date);
+      const plan = reportApprovalPlan(rep, existing, settings.workPolicy.clockInStepMinutes || 30);
+      if (plan.error) return { ok: false, error: plan.error };
+      if (plan.changes) {
+        const f = plan.fields;
+        const base: AttendanceRecord = existing || {
+          id: uid('rec'),
+          userId: rep.userId,
+          userName: profilesById[rep.userId]?.name,
+          date: rep.date,
+          type: 'WORK',
+          updatedAt: nowIso,
+        };
+        const rec: AttendanceRecord = {
+          ...base,
+          ...(rep.kind === 'IN'
+            ? {
+                checkIn: f.checkIn,
+                plannedStart: f.plannedStart,
+                inLocation: f.inLocation ?? base.inLocation,
+                inVerified: f.inVerified,
+                // 출근을 관리자가 인정한 것이므로 근무지 밖 승인 대기도 함께 푼다
+                pending: false,
+                approvedBy: base.pending ? by : base.approvedBy,
+                approvedAt: base.pending ? nowIso : base.approvedAt,
+              }
+            : { checkOut: f.checkOut, outLocation: f.outLocation ?? base.outLocation, outVerified: f.outVerified }),
+          note: `${rep.kind === 'IN' ? '출근' : '퇴근'} 보고 승인(${REPORT_REASON_LABELS[rep.reason]}) · ${by}`,
+          updatedAt: nowIso,
+        };
+        rec.prevHash = lastHash(records.filter((r) => r.userId === rep.userId && r.id !== rec.id));
+        rec.hash = chainHash(rec.prevHash, rec as any);
+        try {
+          await api.upsertRecord(rec, rep.userId);
+        } catch (e: any) {
+          return { ok: false, error: `기록을 저장하지 못했습니다 — ${e?.message || '서버 오류'}` };
+        }
+        savedRec = rec;
+      }
+    }
+    const done = savedRec;
+    if (done) setRecords((prev) => [...prev.filter((r) => r.id !== done.id), done]);
+    try {
+      await api.decideReport(id, approve ? 'APPROVED' : 'REJECTED', by, note?.trim() || undefined);
+    } catch (e: any) {
+      return { ok: false, error: `처리 결과를 저장하지 못했습니다 — ${e?.message || '서버 오류'}` };
+    }
+    setReports((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? { ...r, status: approve ? 'APPROVED' : 'REJECTED', decidedBy: by, decidedAt: nowIso, decisionNote: note?.trim() || undefined }
+          : r
+      )
+    );
+    return { ok: true };
   };
 
   // ---- leave ----
@@ -1108,6 +1307,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, authed, user?.id, unsynced.length]);
 
+  // 관리자: 출퇴근 보고는 바로 처리해야 하므로 1분마다 보고만 가볍게 다시 읽는다(새 보고가 오면 팝업이 뜨게).
+  useEffect(() => {
+    if (!ready || !authed || !authUser?.isAdmin || previewing || !supabase) return;
+    const id = setInterval(async () => {
+      const r = await liveApi.fetchReports().catch(() => null);
+      if (r) setReports(r.map((x) => ({ ...x, userName: profilesById[x.userId]?.name })));
+    }, 60000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, authed, authUser?.isAdmin, previewing, profilesById]);
+
   const updateWorkPolicy = async (patch: Partial<WorkPolicy>) => {
     const wpNext = { ...settings.workPolicy, ...patch };
     setSettings((prev) => ({ ...prev, workPolicy: wpNext }));
@@ -1191,9 +1401,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       recordConsent,
       updateWorkPolicy,
       updateLeavePolicy,
+      switchToTrip,
+      cancelTrip,
+      attempts: deviceAttempts.filter((a) => a.userId === user?.id),
+      logAttempt,
+      reports,
+      submitReport,
+      cancelReport,
+      adminDecideReport,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, needsConfig, authed, busy, user, authUser, previewAs, settings, records, unsynced, leaves, adjustments, confirmations, profilesById, holidays, meals, awayLogs, anomalyReviews, consents, passwordChanged]
+    [ready, needsConfig, authed, busy, user, authUser, previewAs, settings, records, unsynced, leaves, adjustments, confirmations, profilesById, holidays, meals, awayLogs, anomalyReviews, consents, passwordChanged, deviceAttempts, reports]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
