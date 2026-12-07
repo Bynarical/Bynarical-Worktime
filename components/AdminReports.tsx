@@ -11,6 +11,7 @@ import { ceilTimeToStep, dateKey, timeHMS, minutesToKor } from '@/lib/time';
 import { REPORT_REASON_LABELS, locationText, reportApprovalPlan } from '@/lib/attemptLog';
 import { AttendanceReport } from '@/lib/types';
 import { dayLabel, KIND_LABEL } from './AttemptReports';
+import { useConfirm } from './ConfirmDialog';
 
 function hms(iso?: string) {
   return iso ? timeHMS(Date.parse(iso)) : '없음';
@@ -23,6 +24,8 @@ export function ReportDecision({ r, onDone, onLater }: { r: AttendanceReport; on
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  // 반려는 한 번 더 확인(실수로 누르는 것 방지) — 반려한 보고는 다시 승인할 수 없다.
+  const [askConfirm, confirmDialog] = useConfirm();
   const step = s.settings.workPolicy.clockInStepMinutes || 30;
   const rec = s.records.find((x) => x.userId === r.userId && x.date === r.date);
   const plan = reportApprovalPlan(r, rec, step);
@@ -100,9 +103,25 @@ export function ReportDecision({ r, onDone, onLater }: { r: AttendanceReport; on
           onPress={() => decide(true)}
           style={{ flex: 1 }}
         />
-        <Button label="반려" variant="danger" small disabled={busy} onPress={() => decide(false)} style={{ flex: 1 }} />
+        <Button
+          label="반려"
+          variant="danger"
+          small
+          disabled={busy}
+          onPress={() =>
+            askConfirm({
+              title: '출퇴근 보고 반려',
+              target: `${name} · ${dayLabel(r.date)} · ${KIND_LABEL[r.kind]} ${hms(r.attemptedAt)}`,
+              message: '반려하면 출퇴근 기록은 바뀌지 않고 보고는 반려로 닫힘. 반려한 보고는 다시 승인할 수 없음.',
+              confirmLabel: '반려',
+              onConfirm: () => decide(false),
+            })
+          }
+          style={{ flex: 1 }}
+        />
         {onLater ? <Button label="나중에" variant="neutral" small onPress={onLater} /> : null}
       </Row>
+      {confirmDialog}
     </View>
   );
 }

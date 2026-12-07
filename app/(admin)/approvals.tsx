@@ -31,6 +31,7 @@ import { AdminPeriodEditor } from '@/components/AdminPeriodEditor';
 import { computeAttendanceScore } from '@/lib/attendanceScore';
 import { AttendanceScoreCard } from '@/components/AttendanceScoreCard';
 import { ReportDecision } from '@/components/AdminReports';
+import { useConfirm } from '@/components/ConfirmDialog';
 
 // 승인 판단용 출근 위치 — 근무지까지 거리와 위치 오차(오차가 크면 정말 밖이었는지 알 수 없음)
 function inLocationLine(p: GeoPoint, workplaces: Workplace[]): string {
@@ -46,6 +47,8 @@ function inLocationLine(p: GeoPoint, workplaces: Workplace[]): string {
 export default function Approvals() {
   const s = useStore();
   const t = useTheme();
+  // 반려·불인정은 한 번 더 확인(실수로 누르는 것 방지)
+  const [askConfirm, confirmDialog] = useConfirm();
 
   // 승인 대기 — 복귀 전(종료 미정) 외출은 아직 확정 전이라 목록에서 제외
   const pending = useMemo(
@@ -202,7 +205,21 @@ export default function Approvals() {
               <Muted size={11}>{r.inLocation ? inLocationLine(r.inLocation, s.settings.workplaces) : '출근 위치 없음'}</Muted>
               <Row>
                 <Button label="출근 인정" variant="success" small style={{ flex: 1 }} onPress={() => s.adminApproveAttendance(r.id)} />
-                <Button label="반려(삭제)" variant="danger" small style={{ flex: 1 }} onPress={() => s.adminRejectAttendance(r.id)} />
+                <Button
+                  label="반려(삭제)"
+                  variant="danger"
+                  small
+                  style={{ flex: 1 }}
+                  onPress={() =>
+                    askConfirm({
+                      title: '근무지 밖 출근 반려',
+                      target: `${s.profilesById[r.userId]?.name || r.userName} · ${r.date} · 출근 ${r.checkIn ? timeHMS(Date.parse(r.checkIn)) : '--:--'}`,
+                      message: '반려하면 이 날 출근 기록이 삭제됨. 삭제한 기록은 복구되지 않음(필요하면 [근태 수정]에서 새로 입력해야 함).',
+                      confirmLabel: '반려(삭제)',
+                      onConfirm: () => s.adminRejectAttendance(r.id),
+                    })
+                  }
+                />
               </Row>
             </Card>
           ))}
@@ -251,7 +268,22 @@ export default function Approvals() {
                 ) : (
                   <Row>
                     <Button label="출장 인정" variant="success" small style={{ flex: 1 }} onPress={() => s.adminDecideTrip(r.id, true)} />
-                    <Button label="불인정" variant="danger" small style={{ flex: 1 }} onPress={() => s.adminDecideTrip(r.id, false)} />
+                    <Button
+                      label="불인정"
+                      variant="danger"
+                      small
+                      style={{ flex: 1 }}
+                      onPress={() =>
+                        askConfirm({
+                          title: '출장 불인정',
+                          target: `${s.profilesById[r.userId]?.name || r.userName} · ${r.date} · 출장(${TRIP_SEGMENT_LABELS[seg]})`,
+                          message:
+                            '불인정하면 출장 구간이 근로시간으로 인정되지 않음. 모자란 시간은 근로부족·조기퇴근으로 잡힘. 나중에 [근태 수정]에서 다시 바꿀 수 있음.',
+                          confirmLabel: '불인정',
+                          onConfirm: () => s.adminDecideTrip(r.id, false),
+                        })
+                      }
+                    />
                   </Row>
                 )}
               </Card>
@@ -283,7 +315,21 @@ export default function Approvals() {
           ) : null}
           <Row>
             <Button label="승인" variant="success" small style={{ flex: 1 }} onPress={() => s.decideLeave(l.id, true)} />
-            <Button label="반려" variant="danger" small style={{ flex: 1 }} onPress={() => s.decideLeave(l.id, false)} />
+            <Button
+              label="반려"
+              variant="danger"
+              small
+              style={{ flex: 1 }}
+              onPress={() =>
+                askConfirm({
+                  title: '휴가 반려',
+                  target: `${l.userName} · ${l.date} · ${leaveCategoryLabel(l.category)} ${leaveHoursText(l.hours)}`,
+                  message: '반려하면 그날은 휴가 없이 근무일로 계산됨. 되돌리려면 휴가를 새로 신청·등록해야 함.',
+                  confirmLabel: '반려',
+                  onConfirm: () => s.decideLeave(l.id, false),
+                })
+              }
+            />
           </Row>
         </Card>
       ))}
@@ -418,6 +464,7 @@ export default function Approvals() {
       {editDate && viewId ? (
         <AdminDayEditor userId={viewId} userName={viewName} date={editDate} onClose={() => setEditDate(null)} />
       ) : null}
+      {confirmDialog}
     </Screen>
   );
 }

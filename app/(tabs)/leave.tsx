@@ -32,6 +32,7 @@ import {
 } from '@/lib/leave';
 import { leaveStyle } from '@/lib/palette';
 import { LeaveYearBreakdown } from '@/components/LeaveYearBreakdown';
+import { useConfirm } from '@/components/ConfirmDialog';
 import { dateKey, addDaysKey, hmToMinutes } from '@/lib/time';
 import { LeaveSegment, LeaveUnit, LeaveRequest, LeaveCategory } from '@/lib/types';
 
@@ -317,6 +318,8 @@ function AdminApproval() {
   const t = useTheme();
   const pending = s.leaves.filter((l) => l.status === 'REQUESTED');
   const employees = Object.entries(s.profilesById).map(([id, p]) => ({ id, ...p })).filter((e) => !isTestAccount(e));
+  // 반려는 한 번 더 확인(실수로 누르는 것 방지)
+  const [askConfirm, confirmDialog] = useConfirm();
 
   // 직원 등록
   const [cEmail, setCEmail] = useState('');
@@ -392,7 +395,21 @@ function AdminApproval() {
           <Muted size={12}>{SEGMENT_LABELS[l.segment]}{l.reason ? ` · ${l.reason}` : ''}</Muted>
           <Row>
             <Button label="승인" variant="success" small style={{ flex: 1 }} onPress={() => s.decideLeave(l.id, true)} />
-            <Button label="반려" variant="danger" small style={{ flex: 1 }} onPress={() => s.decideLeave(l.id, false)} />
+            <Button
+              label="반려"
+              variant="danger"
+              small
+              style={{ flex: 1 }}
+              onPress={() =>
+                askConfirm({
+                  title: '휴가 반려',
+                  target: `${l.userName} · ${l.date} · ${leaveCategoryLabel(l.category)} ${leaveHoursText(l.hours)}`,
+                  message: '반려하면 그날은 휴가 없이 근무일로 계산됨. 되돌리려면 휴가를 새로 신청·등록해야 함.',
+                  confirmLabel: '반려',
+                  onConfirm: () => s.decideLeave(l.id, false),
+                })
+              }
+            />
           </Row>
         </Card>
       ))}
@@ -462,6 +479,7 @@ function AdminApproval() {
           <Muted size={12}>편집하거나 연차를 조정할 직원을 선택하세요.</Muted>
         )}
       </Card>
+      {confirmDialog}
     </>
   );
 }
